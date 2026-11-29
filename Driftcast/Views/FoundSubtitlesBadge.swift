@@ -10,6 +10,15 @@ struct FoundSubtitlesBadge: View {
     /// Whether this mark may open the bubble by itself. Only one place does, once a video: the
     /// video window for the video playing, the details panel for one only selected.
     var announces = true
+    /// In the video window's captions bar the words say what was found and what a click does,
+    /// "Found English subtitles, add now!", and for an exact match the click adds it at once, as
+    /// "Add now!" does in the details panel (the user's request, 2026-11-28). Any other
+    /// match still opens the bubble, which says how near it is (close matches were given the
+    /// one click too, then taken back at the user's word the same evening).
+    var inPlayer = false
+    /// Without the checkmark when the stars are there, for the details panel's narrow line: with
+    /// both stars and "Add now!" beside it, the pill was too wide for the panel (2026-11-29).
+    var compact = false
     /// The full search; the window it opens over depends on where the mark is.
     var seeAll: () -> Void
 
@@ -17,42 +26,103 @@ struct FoundSubtitlesBadge: View {
     @EnvironmentObject private var player: PlaybackController
     @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
     @State private var open = false
+    @State private var error: String?
 
     private var best: OpenSubtitlesClient.Result? { online.offer(for: item.url, language: language) }
+    private var adding: Bool {
+        if case .downloading = online.state(for: item.url, language: language) { return true } else { return false }
+    }
+
+    /// In the player: "Found English subtitles, add now!" (the user's wording, 2026-11-28), for
+    /// every match; the color, and the stars for an exact one, say how good it is, and the
+    /// bubble that a lesser match opens says how near it is.
+    private func words(_ match: OnlineSubtitleLookup.Match) -> String {
+        guard inPlayer else { return match.found }
+        let subtitles = Lang.name(language).map { "\($0) subtitles" } ?? "subtitles"
+        if adding { return "Adding \(subtitles)\u{2026}" }
+        return "Found \(subtitles), add now!"
+    }
 
     var body: some View {
         if !hideNotices, let best {
             let match = OnlineSubtitleLookup.Match(best)
-            Button { open.toggle() } label: {
+            let addsAtOnce = inPlayer && match == .exact
+            Button { if addsAtOnce { add() } else { open.toggle() } } label: {
                 // The mark with words, in a pill: what was found and how good a match it is.
+                // An exact match has a gold star on each side of its words.
                 HStack(spacing: 4) {
-                    Image(systemName: "checkmark.bubble.fill")
-                    Text(match.found)
+                    if !(compact && match == .exact) { Image(systemName: "checkmark.bubble.fill") }
+                    if match == .exact { GoldStar() }
+                    Text(words(match))
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
                         .fixedSize()
+                    if match == .exact { GoldStar() }
                 }
                 .foregroundStyle(match.color)
-                .padding(.horizontal, 7)
+                .padding(.horizontal, compact ? 5 : 7)
                 .padding(.vertical, 2)
                 .background(Capsule().fill(match.color.opacity(0.16)))
                 .overlay(Capsule().strokeBorder(match.color.opacity(0.45), lineWidth: 1))
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help("Click to add them, or see everything OpenSubtitles has for this video")
-            .accessibilityLabel(match.found)
+            .disabled(adding)
+            .help(addsAtOnce ? "Click to download them from OpenSubtitles and add them to the video. \(OnlineSubtitleLookup.describe(best))"
+                             : "Click to add them, or see everything OpenSubtitles has for this video")
+            .accessibilityLabel(words(match))
             .popover(isPresented: $open, arrowEdge: .bottom) {
                 FoundSubtitlesBubble(item: item, language: language, close: { open = false },
                                      seeAll: { open = false; seeAll() })
                     .environmentObject(player)
             }
+            // A second popover on a view of its own: two on one view don't both work.
+            .background(Color.clear.popover(isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } }),
+                                            arrowEdge: .bottom) { AddFailedNote(error: error ?? "") })
             .onAppear {
                 guard announces, online.firstAnnouncement(for: item.url, language: language) else { return }
                 // After the window has settled, or the bubble points at where the mark was.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { open = true }
             }
         }
+    }
+
+    private func add() {
+        error = nil
+        let video = item
+        Task {
+            if let failure = await online.addFound(to: video, language: language, player: player) {
+                error = failure.localizedDescription
+            }
+        }
+    }
+}
+
+/// Why a one-click add didn't work, in a small popover by the button that was clicked.
+struct AddFailedNote: View {
+    let error: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("The subtitles couldn't be added.").font(.headline)
+            Text(error).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(width: 300, alignment: .leading)
+    }
+}
+
+/// A gold star with an orange edge, drawn to look like the star emoji, which this Mac app
+/// can't count on (an emoji shows as a box where the font lacks it). Around "Exact match found"
+/// in the pill (the user's request, 2026-11-28).
+struct GoldStar: View {
+    var body: some View {
+        Image(systemName: "star.fill")
+            .foregroundStyle(Color(red: 1.0, green: 0.80, blue: 0.10))
+            .overlay(Image(systemName: "star").foregroundStyle(Color(red: 0.85, green: 0.45, blue: 0.0)))
+            .font(.caption2.weight(.semibold))
+            .accessibilityHidden(true)
     }
 }
 
@@ -130,11 +200,74 @@ struct FoundSubtitlesBubble: View {
         error = nil
         let video = item
         Task {
-            let (file, failure) = await online.download(for: video, language: language)
-            if let file {
-                player.addSubtitleFile(file, to: video)
+            if let failure = await online.addFound(to: video, language: language, player: player) {
+                error = failure.localizedDescription
+            } else {
                 close()
-            } else if let failure {
+            }
+        }
+    }
+}
+
+extension OnlineSubtitleLookup {
+    /// Downloads the found subtitle and adds it to the video, as Add Them and "Add now!"
+    /// do. The error when the download failed; nil when it was added (or there was nothing to add).
+    func addFound(to video: MediaItem, language: String, player: PlaybackController) async -> Error? {
+        let (file, failure) = await download(for: video, language: language)
+        if let file { player.addSubtitleFile(file, to: video) }
+        return failure
+    }
+}
+
+/// The button at the end of the details panel's captions line for a video with no captions in
+/// the subtitle language. When OpenSubtitles has an exact match for the file (made from this
+/// very file), it is "Add now!" ("Add match now!" until the line proved too wide for the
+/// panel), which downloads it and adds it in one click, with no bubble (the user's request
+/// and wording, 2026-11-28 and 29); otherwise it is "Show", which scrolls
+/// to the captions section. A match that isn't exact stays a choice made in the bubble, since
+/// it may be out of sync (close matches had the button for a few minutes that evening; the
+/// user took it back).
+struct CaptionsLineButton: View {
+    let item: MediaItem
+    let language: String
+    var show: () -> Void
+
+    @ObservedObject private var online = OnlineSubtitleLookup.shared
+    @EnvironmentObject private var player: PlaybackController
+    @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
+    @State private var error: String?
+
+    private var state: OnlineSubtitleLookup.State? { online.state(for: item.url, language: language) }
+    private var found: OpenSubtitlesClient.Result? {
+        guard !hideNotices, let best = online.offer(for: item.url, language: language),
+              OnlineSubtitleLookup.Match(best) == .exact else { return nil }
+        return best
+    }
+    private var adding: Bool { if case .downloading = state { return true } else { return false } }
+
+    var body: some View {
+        if let found {
+            // "Add now!", not "Add match now!": the longer words made the line wider than the
+            // details panel (the user's choice, 2026-11-29).
+            Button(adding ? "Adding\u{2026}" : "Add now!") { add() }
+                .buttonStyle(.borderedProminent)
+                .tint(OnlineSubtitleLookup.Match(found).color)
+                .disabled(adding)
+                .fixedSize()
+                .help("Downloads them from OpenSubtitles and adds them to the video. \(OnlineSubtitleLookup.describe(found))")
+                .popover(isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } }),
+                         arrowEdge: .bottom) { AddFailedNote(error: error ?? "") }
+        } else {
+            Button("Show", action: show)
+                .fixedSize()
+        }
+    }
+
+    private func add() {
+        error = nil
+        let video = item
+        Task {
+            if let failure = await online.addFound(to: video, language: language, player: player) {
                 error = failure.localizedDescription
             }
         }

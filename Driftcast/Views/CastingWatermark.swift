@@ -62,9 +62,10 @@ struct CastingWatermark: View {
     }
 }
 
-/// Where the video is and how long is left of it, large in the lower left corner of the casting
-/// picture: "14:08 (22m, 14s left)", the time in white and what is left in yellow (the
-/// user's layout and colors, 2026-11-20). The window is across the room from whoever is
+/// Where the video is and how long is left of it, large along the foot of the casting picture:
+/// the time in white in the lower left corner and what is left in yellow in the lower right,
+/// "14:08" ... "22m, 14s left" (the user's colors, 2026-11-20; what is left moved to the right
+/// and its parentheses dropped, 2026-11-28). The window is across the room from whoever is
 /// watching the TV, so it is sized by the picture like the words above it.
 struct CastingTimeLabel: View {
     let time: TimeLeft
@@ -72,16 +73,20 @@ struct CastingTimeLabel: View {
     var body: some View {
         GeometryReader { geometry in
             let height = geometry.size.height
-            (Text(time.stamp).foregroundColor(.white)
-                + Text(time.left.map { " (\($0))" } ?? "").foregroundColor(.yellow))
-                .font(.system(size: height * 0.085, weight: .bold))
-                .monospacedDigit()   // the digits change every second; the line must not shift
-                .lineLimit(1)
-                .minimumScaleFactor(0.4)
-                .shadow(color: .black.opacity(0.75), radius: 6, y: 2)
-                .padding(.horizontal, height * 0.05)
-                .padding(.bottom, height * 0.035)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(time.stamp).foregroundColor(.white)
+                Spacer(minLength: height * 0.06)
+                // Kept to the right edge, so as it ticks only its left end moves.
+                if let left = time.left { Text(left).foregroundColor(.yellow) }
+            }
+            .font(.system(size: height * 0.085, weight: .bold))
+            .monospacedDigit()   // the digits change every second; the line must not shift
+            .lineLimit(1)
+            .minimumScaleFactor(0.4)
+            .shadow(color: .black.opacity(0.75), radius: 6, y: 2)
+            .padding(.horizontal, height * 0.05)
+            .padding(.bottom, height * 0.035)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)

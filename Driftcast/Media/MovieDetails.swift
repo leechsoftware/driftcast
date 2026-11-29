@@ -26,6 +26,15 @@ struct MovieDetails: Codable, Hashable, Sendable {
     var source: String
     /// The title's page at the source.
     var link: URL?
+    /// The film's or show's IMDb number ("tt0903747"), "" when the source has none, nil when
+    /// it wasn't asked (details found before 1.1.5 build 15). How its Wikipedia article is
+    /// found exactly (`MetadataLookup.wikipediaTitle`).
+    var imdbID: String?
+    /// Its Wikipedia article, when the details came from it.
+    var wikipediaURL: URL?
+    /// Each director's Wikipedia article, by the name in `directors`, as Wikidata links them;
+    /// nil when not asked (details found before 1.1.5 build 15, or not from Wikidata).
+    var directorLinks: [String: URL]?
 
     // Episodes
     var showTitle: String?
@@ -36,6 +45,8 @@ struct MovieDetails: Codable, Hashable, Sendable {
     var airDate: String?
     var episodeSynopsis: String?
     var episodeImageURL: URL?
+    /// The episode's own page at the source (TVmaze's, IMDb's), for "More details…".
+    var episodeLink: URL?
     var network: String?
 
     init(title: String, source: String) {

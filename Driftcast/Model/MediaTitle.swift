@@ -15,6 +15,10 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
     /// end of it ("Doctor Who 2005", "The Office US"). That is the name shown; `title`, `year`
     /// and `country` are what is looked up.
     var writtenTitle: String?
+    /// The very entry the person picked from Search by Title's results, as "tvmaze:169",
+    /// "wikipedia:Heat (1995 film)" or "imdb:tt0113277": looked up by that and nothing else.
+    /// (The list was in the app for one evening, 2026-11-29; picks saved then still count.)
+    var pick: String?
 
     var isEpisode: Bool { episode != nil }
 
@@ -53,13 +57,21 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
     var displayName: String { titleTag.map { "\(shownTitle) \($0)" } ?? shownTitle }
 
     /// The two lines on the TV's own pause and seek panel, each short enough not to wrap. An
-    /// episode is the show's name over "Season 4, Episode 7". A film is its name alone, without
-    /// the year once it has been found online (the poster card showed it); an unknown film
-    /// keeps the year, the only hint of which one it is.
+    /// episode is its show and number on one line, "The Sopranos · Season 4, Episode 7", when
+    /// that fits (`tvLineFits`), else the show's name over "Season 4, Episode 7" (the user's
+    /// request, 2026-11-29: a TV showed the number alone, with no name). A film is its name
+    /// alone, without the year once it has been found online (the poster card showed it); an
+    /// unknown film keeps the year, the only hint of which one it is.
     func tvLines(lookedUp: Bool) -> (title: String, subtitle: String?) {
-        if isEpisode { return (shownTitle, episodeLabel) }
+        if isEpisode, let label = episodeLabel {
+            let oneLine = "\(shownTitle) \u{00B7} \(label)"
+            return oneLine.count <= Self.tvLineFits ? (oneLine, nil) : (shownTitle, label)
+        }
         return (lookedUp ? title : displayName, nil)
     }
+
+    /// The most characters a TV's panel shows on one line without cutting it short.
+    static let tvLineFits = 40
 
     private static let episodeMarkers: [NSRegularExpression] = [
         #"\bS(\d{1,2})\s*[-x]?\s*E(\d{1,3})\b"#,

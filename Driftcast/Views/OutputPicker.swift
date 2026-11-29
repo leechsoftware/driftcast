@@ -196,8 +196,8 @@ final class AirPlayPicker {
 }
 
 /// The local/AirPlay picture. When AirPlay is active AVPlayerView shows its own placeholder.
-/// A thin bar under the picture says which closed captions the video has, when it has any
-/// (unless Settings hide it).
+/// A thin bar under the picture says which closed captions the video has (unless Settings say
+/// "I don't care about subtitles") and holds the cast button.
 struct VideoWindow: View {
     @EnvironmentObject private var player: PlaybackController
     @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
@@ -220,16 +220,12 @@ struct VideoWindow: View {
     /// The player whose picture is in the window: this Mac's, or while casting the silent copy.
     private var shownPlayer: AVPlayer { castingName == nil ? player.localTarget.player : player.mirror.player }
 
-    /// The captions bar is for a video that has captions to choose from. With none, a bar saying
-    /// so only took room from the picture (the user's call, 2026-11-19); Find Subtitles Online…
-    /// is still in the Subtitles menu and behind the playback bar's button.
-    /// It also shows, for a video with none, when subtitles were found online, so the mark
-    /// offering them has a place (the user's request, 2026-11-21).
-    private var showsCaptionsBar: Bool {
-        guard !hideNotices, let item = player.nowPlaying else { return false }
-        if !player.subtitleChoices.isEmpty { return true }
-        return OnlineSubtitleLookup.shared.offer(for: item.url, language: subtitleLanguage) != nil
-    }
+    /// The bar under the picture shows whenever a video plays, so the cast button in its lower
+    /// right corner is always there, with "I don't care about subtitles" on too, when it holds
+    /// that button alone (the user's request, 2026-11-28). Until then it showed only for a
+    /// video with captions to choose from (the user's call, 2026-11-19, when the bar said no
+    /// more than "No closed captions") or with subtitles found online (2026-11-21).
+    private var showsCaptionsBar: Bool { player.nowPlaying != nil }
     @AppStorage(Prefs.subtitleLanguage) private var subtitleLanguage = ""
     @ObservedObject private var online = OnlineSubtitleLookup.shared
 
@@ -466,8 +462,8 @@ private struct CastingControls: View {
 }
 
 /// The video window's picture while a TV plays the video: the mirror's silent copy, under a gray
-/// veil with who it is playing on. Until the copy has a picture, the poster stands in. In the
-/// lower left corner, where the video is and how long is left of it.
+/// veil with who it is playing on. Until the copy has a picture, the poster stands in. Along its
+/// foot, where the video is (left) and how long is left of it (right).
 private struct CastingPicture: View {
     @EnvironmentObject private var player: PlaybackController
     @ObservedObject var mirror: CastingMirror
@@ -498,37 +494,53 @@ private struct CastingTime: View {
     }
 }
 
-/// The video window's footer: "Closed Captions: English, Spanish" (or that there are none)
-/// and the same menu as the playback bar's subtitle button. Full screen shows the picture
-/// alone, since AVPlayerView takes only itself full screen.
+/// The video window's footer: "Closed Captions: English, Spanish" (or, when there are none,
+/// "CC" crossed out in red, with the found-online pill beside it) and the same menu as the
+/// playback bar's subtitle button, then the cast button. With "I don't care about subtitles"
+/// on, the cast button alone. Full screen shows the picture alone, since AVPlayerView takes
+/// only itself full screen.
 struct CaptionsFooter: View {
     @EnvironmentObject private var player: PlaybackController
     @AppStorage(Prefs.subtitleLanguage) private var language = ""
+    @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
 
     /// Nothing in the Settings language, forced tracks included: the crossed-out mark (the menu offers Find Subtitles Online…).
     private var missing: Bool { !language.isEmpty && !SubtitleChoice.hasAny(player.subtitleChoices, in: language) }
 
     var body: some View {
         HStack(spacing: 8) {
-            CaptionsIcon(missing: missing, filled: player.subtitle != nil, size: 18)
-            Text(notice)
-                .font(.callout)
-                .foregroundStyle(.secondary)   // a quiet note under the picture, not a heading
-                .lineLimit(1)
-                .truncationMode(.tail)
-            if missing, let item = player.nowPlaying {
-                FoundSubtitlesBadge(item: item, language: language, seeAll: { player.showSubtitleSearch = true })
+            if !hideNotices {
+                if missing || player.subtitleChoices.isEmpty {
+                    // No words for none: "CC" crossed out in red (the user's request, 2026-11-28);
+                    // the words are its tooltip, and the menu lists what the video does have.
+                    NoCCIcon(size: 26)
+                        .help(notice)
+                        .accessibilityLabel(notice)
+                } else {
+                    CaptionsIcon(missing: false, filled: player.subtitle != nil, size: 18)
+                    Text(notice)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)   // a quiet note under the picture, not a heading
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                if missing, let item = player.nowPlaying {
+                    FoundSubtitlesBadge(item: item, language: language, inPlayer: true,
+                                        seeAll: { player.showSubtitleSearch = true })
+                }
             }
             Spacer(minLength: 12)
-            Menu {
-                SubtitleMenuItems()
-            } label: {
-                // "English (forced)" for a signs-only track, so it doesn't contradict "No English captions".
-                Text(player.subtitle.map { ($0.isForced ? "\(Lang.name($0.language) ?? "On") (forced)" : Lang.name($0.language)) ?? "On" } ?? "Off")
+            if !hideNotices {
+                Menu {
+                    SubtitleMenuItems()
+                } label: {
+                    // "English (forced)" for a signs-only track, so it doesn't contradict "No English captions".
+                    Text(player.subtitle.map { ($0.isForced ? "\(Lang.name($0.language) ?? "On") (forced)" : Lang.name($0.language)) ?? "On" } ?? "Off")
+                }
+                .controlSize(.small)
+                .fixedSize()
+                .help("Closed captions")
             }
-            .controlSize(.small)
-            .fixedSize()
-            .help("Closed captions")
             // The window's lower right corner (the user's placing, 2026-11-22).
             CastButton()
         }
@@ -690,7 +702,7 @@ private struct VideoControls: View {
                 }
                 Spacer(minLength: 8)
                 HStack(spacing: 6) {
-                    // Here too: a video with no captions has no bar under the picture.
+                    // Here too: full screen has no bar under the picture.
                     CastButton().frame(width: 28)
                     Button { Self.toggleFullScreen() } label: {
                         Image(systemName: fullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")

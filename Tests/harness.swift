@@ -72,6 +72,31 @@ check(PlaybackController.preferredSubtitle(summaryChoices, audio: nil) == nil, "
 Prefs.defaults.set(false, forKey: Prefs.hideSubtitleNotices)
 check(SubtitleAuto.current == .always && PlaybackController.preferredSubtitle(summaryChoices, audio: nil)?.language == "spa",
       "caring again: the rule that was set is back")
+// A subtitle file the person added comes on, whatever the rule; of several, the one in the
+// Settings language. With English sound and "when the audio is in another language", added
+// English subtitles started off (2026-11-29).
+do {
+    let added = [URL(fileURLWithPath: "/tmp/subs/The.Sopranos.S04E07.es.111.srt"),
+                 URL(fileURLWithPath: "/tmp/subs/The.Sopranos.S04E07.en.1724487.srt")]
+    let attached = added.map(SubtitleChoice.external)
+    let english = MediaInfo.Audio(index: 1, codec: "aac", profile: nil, channels: 2, language: "eng", title: nil, isDefault: true)
+    Prefs.defaults.set("en", forKey: Prefs.subtitleLanguage)
+    Prefs.defaults.set(SubtitleAuto.foreign.rawValue, forKey: Prefs.subtitleAuto)
+    check(attached.map(\.language) == ["es", "en"], "a downloaded file's language is read from its name (\(attached.map { $0.language ?? "nil" }))")
+    check(PlaybackController.preferredSubtitle(summaryChoices + attached, audio: english) == nil
+          && PlaybackController.startingSubtitle(summaryChoices + attached, audio: english, added: added) == attached[1],
+          "added subtitles: the added English file comes on with English sound, which the rule alone leaves off")
+    check(PlaybackController.startingSubtitle(summaryChoices + attached, audio: english, added: added.reversed()) == attached[1],
+          "added subtitles: the one in the Settings language, not merely the last added")
+    Prefs.defaults.set("fr", forKey: Prefs.subtitleLanguage)
+    check(PlaybackController.startingSubtitle(summaryChoices + attached, audio: english, added: added) == attached[1],
+          "added subtitles: none in the Settings language, the last added")
+    check(PlaybackController.startingSubtitle(summaryChoices, audio: english, added: added) == PlaybackController.preferredSubtitle(summaryChoices, audio: english),
+          "added subtitles: a file no longer among the video's choices counts for nothing")
+    Prefs.defaults.set(true, forKey: Prefs.hideSubtitleNotices)
+    check(PlaybackController.startingSubtitle(summaryChoices + attached, audio: english, added: added) == nil,
+          "added subtitles: nothing comes on by itself with \"I don't care about subtitles\"")
+}
 for key in [Prefs.subtitleLanguage, Prefs.subtitleAuto, Prefs.autoSearchSubtitles, Prefs.hideSubtitleNotices] { Prefs.defaults.removeObject(forKey: key) }
 
 // Planning
@@ -914,8 +939,9 @@ let everyday: [(String, String)] = [
 ]
 check(heat.tvLines(lookedUp: true) == ("Heat", nil) && heat.tvLines(lookedUp: false) == ("Heat (1995)", nil),
       "TV panel: a film found online drops its year, an unknown one keeps it")
-check(rarbg.tvLines(lookedUp: true) == ("The Sopranos", "Season 4, Episode 7") && rarbg.tvLines(lookedUp: false) == ("The Sopranos", "Season 4, Episode 7"),
-      "TV panel: an episode is the show's name over its season and episode")
+check(rarbg.tvLines(lookedUp: true) == ("The Sopranos \u{00B7} Season 4, Episode 7", nil) && rarbg.tvLines(lookedUp: false) == ("The Sopranos \u{00B7} Season 4, Episode 7", nil)
+      && MediaTitle.parse(fileName: "Marvels.Agents.of.S.H.I.E.L.D.S02E05.720p").tvLines(lookedUp: true).subtitle == "Season 2, Episode 5",
+      "TV panel: an episode is its show and number on one line when that fits, else the show's name over its season and episode")
 // Subtitle release names against the video's file name
 let video = "The.Sopranos.S04E07.1080p.BluRay.x265-RARBG"
 let releaseCases: [(String, Bool, String)] = [
@@ -1019,6 +1045,16 @@ let wikiSearch = """
 """
 check(Wikipedia.pickPage(Data(wikiSearch.utf8), wanted: heat) == "Heat (1995 film)", "Wikipedia: the 1995 film article is picked over the sequel, the disambiguation page and the soundtrack")
 check(Wikipedia.pickPage(Data(wikiSearch.utf8), wanted: MediaTitle(title: "Heat", year: 1972)) == nil, "Wikipedia: a different year matches nothing")
+let faceOffSearch = #"{"query":{"search":[{"title":"Face/Off"},{"title":"Face (1997 film)"},{"title":"Face Off"},{"title":"Face Off (American TV series)"}]}}"#
+let faceOffPages = Wikipedia.pickPages(Data(faceOffSearch.utf8), wanted: MediaTitle(title: "Face Off", year: 1997))
+check(!faceOffPages.contains("Face (1997 film)") && faceOffPages.contains("Face/Off") && faceOffPages.firstIndex(of: "Face/Off")! < 3,
+      "Wikipedia: \"Face\" (1997) is not \"Face Off\" (1997), and Face/Off is among the articles tried (\(faceOffPages))")
+check(Wikipedia.pageTitle(of: URL(string: "https://en.wikipedia.org/wiki/Face/Off")!) == "Face/Off"
+      && Wikipedia.pageTitle(of: URL(string: "https://en.wikipedia.org/wiki/Pilot_(Breaking_Bad)")!) == "Pilot (Breaking Bad)",
+      "Wikipedia: an article's name from its address, a slash included")
+check(Wikipedia.episodeNumbers("7th episode of the 4th season of The Sopranos").map { [$0.season, $0.episode] } == [4, 7]
+      && Wikipedia.episodeNumbers("Episode of The Sopranos") == nil,
+      "Wikipedia: an episode's numbers from its article's description, or none")
 let wikiSummary = """
 {"type":"standard","title":"Heat (1995 film)","description":"1995 crime drama film by Michael Mann","wikibase_item":"Q42198",
  "thumbnail":{"source":"https://upload.wikimedia.org/thumb.jpg","width":220,"height":332},"originalimage":{"source":"https://upload.wikimedia.org/Heatposter.jpg","width":220,"height":332},

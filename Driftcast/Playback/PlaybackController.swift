@@ -102,6 +102,9 @@ final class PlaybackController: ObservableObject {
     /// Owed across a restarted load in the same way, and gone once the video has started, so
     /// that a seek or a change of track mid-film brings no second card.
     private var firstStartOwed: MediaItem.ID?
+    /// The video window was closed while the video was still loading on this Mac: it comes up
+    /// paused when it is ready, and the window isn't opened again for it.
+    private var pauseWhenLoaded = false
     /// A video marked watched or unwatched by hand while it plays. The mark is the last word:
     /// where the video had got to isn't saved over it five seconds later.
     private var progressSetByHand: URL?
@@ -303,6 +306,7 @@ final class PlaybackController: ObservableObject {
             progressSetByHand = nil
         }
         castReconnecting = false
+        pauseWhenLoaded = false
         loadToken += 1
         let token = loadToken
         loadTask?.cancel()
@@ -351,7 +355,7 @@ final class PlaybackController: ObservableObject {
                 subtitleChoices = SubtitleChoice.available(for: item, info: info)
                 audioIndex = Self.preferredAudio(info)?.index
                 let audio = info.audio.first { $0.index == audioIndex }
-                let automatic = Self.preferredSubtitle(subtitleChoices, audio: audio)
+                let automatic = Self.startingSubtitle(subtitleChoices, audio: audio, added: item.extraSubtitles)
                 var searchOnline = false
                 switch startSubtitle {
                 case .automatic:
@@ -544,7 +548,7 @@ final class PlaybackController: ObservableObject {
                 details: details,
                 // A speaker has no screen for the poster: the sound starts at once.
                 posterHoldSeconds: cardWanted && first && !isLocal && !plan.isAudioOnly ? TitleCard.seconds : 0,
-                startPaused: paused)
+                startPaused: paused || (pauseWhenLoaded && isLocal))
 
             phase = .preparing("Starting playback on \(outputName)…")
             if isLocal && isAirPlaying { airPlayExpectedSince = Date(); airPlayProblem = nil }
@@ -557,8 +561,15 @@ final class PlaybackController: ObservableObject {
                 WatchedList.record(title: item.displayName, filename: item.url.lastPathComponent, path: item.url.path)
             }
             firstStartOwed = nil
-            // Also while casting: the window then carries the "connected to" watermark.
-            videoWindowRequest += 1
+            if pauseWhenLoaded, isLocal, !isAirPlaying {
+                // Its window was closed while it loaded: it waits, paused, with no window.
+                pauseWhenLoaded = false
+                target.pause()
+                phase = .paused
+            } else {
+                // Also while casting: the window then carries the "connected to" watermark.
+                videoWindowRequest += 1
+            }
             updateNowPlayingInfo()
         } catch {
             // A load that was overtaken or canceled still made a stream of its own: that is
@@ -771,8 +782,14 @@ final class PlaybackController: ObservableObject {
     }
 
     /// The video window was closed. Casting carries on (the window only shows "connected to"),
-    /// but a video playing on this Mac pauses rather than going on as sound alone.
+    /// but a video playing on this Mac pauses rather than going on as sound alone; one still
+    /// loading comes up paused when it is ready (it played, and its window came back, until
+    /// the user's report on 2026-11-29: "when you close the video player it should ... pause").
     func videoWindowClosed() {
+        if output == .local, !isAirPlaying, case .preparing = phase {
+            pauseWhenLoaded = true
+            return
+        }
         pauseIfUnseen(windowClosing: true)
     }
 
@@ -1089,6 +1106,23 @@ final class PlaybackController: ObservableObject {
         case .foreign: return !Lang.matches(audio?.language, pref)
         case .always: return true
         }
+    }
+
+    /// What comes on as a video starts by itself: a subtitle file the person added to it ("Add
+    /// now!", Add Them, Add Subtitle File…), since adding it says they want it; of several, the
+    /// last one added in the Settings language ("if there is the correct subtitle language
+    /// according to settings, that's the one"), else the last one added. Without one, what
+    /// Settings' rules pick (`preferredSubtitle`). An episode in English with the rule "when the
+    /// audio is in another language" started with its just-added English subtitles off, and the
+    /// details panel said "Off" (the user's report, 2026-11-29). Not with "I don't care about
+    /// subtitles", under which nothing comes on by itself.
+    nonisolated static func startingSubtitle(_ choices: [SubtitleChoice], audio: MediaInfo.Audio?, added: [URL]) -> SubtitleChoice? {
+        if !Prefs.bool(Prefs.hideSubtitleNotices) {
+            let attached = added.map(SubtitleChoice.external).filter(choices.contains)
+            let pref = Prefs.string(Prefs.subtitleLanguage)
+            if let choice = attached.last(where: { Lang.matches($0.language, pref) }) ?? attached.last { return choice }
+        }
+        return preferredSubtitle(choices, audio: audio)
     }
 
     nonisolated static func preferredSubtitle(_ choices: [SubtitleChoice], audio: MediaInfo.Audio?) -> SubtitleChoice? {

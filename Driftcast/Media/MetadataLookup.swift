@@ -23,7 +23,16 @@ actor MetadataLookup {
         /// a key is set or changed, or a day later with the same key.
         var omdbKey: String?
         var omdbAnswered: Bool?
+        /// The shape of the details when they were found (`schema`); nil before there was one.
+        var schema: Int?
     }
+
+    /// What details hold now. 2 (1.1.5 build 15): a show's or film's IMDb number, its Wikipedia
+    /// article, an episode's page, the directors' articles. An entry found before is asked for
+    /// once more, so that "More details…", Wikipedia's words and the directors' links can be
+    /// had for it. Once, whatever it then holds: a field asked for that stays empty (a film
+    /// with no Wikidata entry has no directors' articles) must not bring it back every time.
+    private static let schema = 2
 
     enum Fetched {
         case data(Data)
@@ -88,6 +97,7 @@ actor MetadataLookup {
 
     static func key(_ t: MediaTitle) -> String {
         "\(TitleMatch.normalize(t.title))|\(t.year ?? 0)|\(t.season ?? 0)|\(t.episode ?? 0)" + (t.country.map { "|\($0)" } ?? "")
+            + (t.pick.map { "|pick=\($0)" } ?? "")
     }
 
     /// Sound files: songs and recordings, not films.
@@ -97,8 +107,8 @@ actor MetadataLookup {
     /// starts to play. Not a sound file ("Yesterday.mp3" was given a film's poster and plot),
     /// nor a video a camera, a phone or the screen recorder named ("IMG_2019.MOV",
     /// "Screen Recording …"): their names say nothing a film database knows, and sending them
-    /// sends a person's own recordings out. Search by Title… still finds any of them, and its
-    /// title is looked up from then on.
+    /// sends a person's own recordings out. A title corrected by hand (Search by Title…, in
+    /// the app until 1.1.5 build 15) is still looked up.
     static func looksUpByItself(_ url: URL) -> Bool {
         if TitleOverrides.title(for: url) != nil { return true }
         if audioExtensions.contains(url.pathExtension.lowercased()) { return false }
@@ -151,7 +161,7 @@ actor MetadataLookup {
         inFlight[key] = nil
         func made(_ details: MovieDetails?, partial: Bool) -> Entry {
             Entry(details: details, fetched: Date(), partial: partial ? true : nil,
-                  omdbKey: OMDbClient.fingerprint(OMDbClient.activeKey), omdbAnswered: result.omdbAnswered)
+                  omdbKey: OMDbClient.fingerprint(OMDbClient.activeKey), omdbAnswered: result.omdbAnswered, schema: Self.schema)
         }
         switch result.outcome {
         case .found(let d, let partial):
@@ -176,6 +186,10 @@ actor MetadataLookup {
     /// was missing an hour ago, or OMDb's answer is wanted (`wantsOMDb`).
     private func isStale(_ e: Entry) -> Bool {
         let age = Date().timeIntervalSince(e.fetched)
+        // Found before the details held what they hold now: once more (`schema`). Asked by
+        // whether a field was empty, a film with no Wikidata entry, which never has its
+        // directors' articles, was asked for again every minute it was on show.
+        if e.details != nil, (e.schema ?? 1) < Self.schema { return true }
         if e.details == nil, age >= Self.retryAfter { return true }
         if e.partial == true, age >= Self.partialRetry { return true }
         return Self.wantsOMDb(e, age: age)
@@ -206,6 +220,7 @@ actor MetadataLookup {
     }
 
     private func lookup(_ t: MediaTitle) async -> Lookup {
+        if let pick = t.pick { return Lookup(outcome: await lookupPicked(t, pick: pick), omdbAnswered: pick.hasPrefix("imdb:")) }
         var failed = false
         var omdbAnswered = false
         if !OMDbClient.activeKey.isEmpty {
@@ -318,14 +333,25 @@ actor MetadataLookup {
     /// of the last two fails, what the first two found is a partial answer.
     private func wikipedia(_ t: MediaTitle) async -> Outcome {
         guard let searchURL = Wikipedia.searchURL(t) else { return .none }
-        let page: String
+        let pages: [String]
         switch await fetch(searchURL) {
         case .failed: return .failed
         case .notFound: return .none
-        case .data(let data):
-            guard let found = Wikipedia.pickPage(data, wanted: t) else { return .none }
-            page = found
+        case .data(let data): pages = Wikipedia.pickPages(data, wanted: t)
         }
+        // The best by name first; when its article turns out not to fit (another year), the next.
+        // Only the first was tried, and "Face Off (American TV series)", from 2011, scored above
+        // "Face/Off" (1997) for its "(TV series)" and left the film with nothing.
+        for page in pages.prefix(3) {
+            let outcome = await wikipediaArticle(page, wanted: t)
+            if case .none = outcome { continue }
+            return outcome
+        }
+        return .none
+    }
+
+    /// One article's summary and its Wikidata facts.
+    private func wikipediaArticle(_ page: String, wanted t: MediaTitle) async -> Outcome {
         guard let summaryURL = Wikipedia.summaryURL(pageTitle: page) else { return .none }
         var details: MovieDetails
         var qid: String?
@@ -343,15 +369,18 @@ actor MetadataLookup {
             case .data(let entityData):
                 let claims = Wikidata.parseEntity(entityData, qid: qid)
                 var labels: [String: String] = [:]
+                var articles: [String: URL] = [:]
                 let ids = claims.labelIDs
                 if !ids.isEmpty, let labelsURL = Wikidata.labelsURL(ids) {
                     switch await fetch(labelsURL) {
-                    case .data(let labelData): labels = Wikidata.parseLabels(labelData)
+                    case .data(let labelData):
+                        labels = Wikidata.parseLabels(labelData)
+                        articles = Wikidata.parseArticles(labelData)
                     case .notFound: break
                     case .failed: partial = true
                     }
                 }
-                details = Wikidata.apply(claims, labels: labels, to: details)
+                details = Wikidata.apply(claims, labels: labels, articles: articles, to: details)
             case .notFound: break
             case .failed: partial = true
             }
@@ -374,19 +403,7 @@ actor MetadataLookup {
         case .failed: return .failed
         case .none: return .none
         case .show(let show, let id):
-            guard let episode = t.episode, let episodeURL = TVmaze.episodeURL(showID: id, season: t.season ?? 1, episode: episode) else {
-                return .found(show, partial: false)
-            }
-            let partial: Bool
-            switch await fetch(episodeURL) {
-            case .data(let episodeData): return .found(TVmaze.parseEpisode(episodeData, into: show), partial: false)
-            case .notFound: partial = false      // TVmaze has no such episode
-            case .failed: partial = true
-            }
-            var withNumbers = show
-            withNumbers.season = t.season
-            withNumbers.episode = episode
-            return .found(withNumbers, partial: partial)
+            return await withEpisode(show, showID: id, t)
         }
     }
 
@@ -399,6 +416,195 @@ actor MetadataLookup {
             guard let (show, id) = TVmaze.pickShow(data, wanted: t, exactOnly: exactOnly) else { return .none }
             return .show(show, id: id)
         }
+    }
+
+    // MARK: More details
+
+    private var wikipediaLinks: [String: URL?] = [:]
+
+    /// Where the details panel's "More details…" goes (the user's requests, 2026-11-29): for an
+    /// episode, its own Wikipedia article, else its page at the source (TVmaze's); for a film
+    /// or show, or an episode with neither, its Wikipedia article, else its page at the
+    /// source. Only an article that is exactly the title counts (`wikipediaTitle`,
+    /// `wikipediaEpisode`): "if wikipedia is not an EXACT match, use tv maze".
+    func moreDetailsLink(for details: MovieDetails) async -> URL? {
+        if details.isEpisode, let article = await wikipediaEpisode(details) { return article }
+        if details.isEpisode, let page = details.episodeLink { return page }
+        return await wikipediaTitle(details) ?? details.link
+    }
+
+    /// Wikipedia's opening paragraph about the film or show in `details` and, for an episode,
+    /// about the episode, in place of the source's own words (the user's call, 2026-11-29: "the
+    /// first paragraph of the wikipedia page is better than the tvmaze description"). Each is
+    /// nil when there is no exact article (the source's words stay), or when the details are
+    /// Wikipedia's already (a film's).
+    func wikipediaLeads(for details: MovieDetails) async -> (show: String?, episode: String?) {
+        var episode: String?
+        if let article = await wikipediaEpisode(details) { episode = await lead(of: article) }
+        var show: String?
+        if details.source != "Wikipedia", let article = await wikipediaTitle(details) { show = await lead(of: article) }
+        return (show, episode)
+    }
+
+    private var leads: [URL: String] = [:]
+
+    /// "More details…"'s page and Wikipedia's words together, one after the other, so the two
+    /// don't ask the same questions at once the first time a title is shown (the second finds
+    /// the first's answers kept).
+    func moreDetails(for details: MovieDetails) async -> (link: URL?, show: String?, episode: String?) {
+        let link = await moreDetailsLink(for: details)
+        let words = await wikipediaLeads(for: details)
+        return (link, words.show, words.episode)
+    }
+
+    /// An article's opening paragraph, from its summary; kept in memory and on disk.
+    private func lead(of article: URL) async -> String? {
+        if let known = leads[article] { return known }
+        let file = Self.cacheDirectory.appendingPathComponent(Self.hash("wikipedia-lead|" + article.absoluteString) + ".lead")
+        if let saved = try? String(contentsOf: file, encoding: .utf8), !saved.isEmpty {
+            leads[article] = saved
+            return saved
+        }
+        guard Self.isEnabled, let page = Wikipedia.pageTitle(of: article),
+              let url = Wikipedia.summaryURL(pageTitle: page), case .data(let data) = await fetch(url),
+              let r = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], (r["type"] as? String) == "standard",
+              let extract = (r["extract"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !extract.isEmpty else { return nil }
+        leads[article] = extract
+        try? extract.write(to: file, atomically: true, encoding: .utf8)
+        return extract
+    }
+
+    /// The film's or show's article, exactly: the one the details came from, or the one
+    /// Wikidata ties to the same IMDb number. A name alone isn't enough ("The Office" is the
+    /// article about every version), so without an IMDb number there is none.
+    func wikipediaTitle(_ details: MovieDetails) async -> URL? {
+        if let article = details.wikipediaURL ?? details.link.flatMap({ $0.host?.hasSuffix("wikipedia.org") == true ? $0 : nil }) {
+            return article
+        }
+        let imdb = details.imdbID.flatMap { $0.isEmpty ? nil : $0 } ?? Self.imdbID(in: details.link)
+        guard let imdb else { return nil }
+        return await remembered("wikipedia-imdb|\(imdb)") {
+            guard let searchURL = Wikidata.imdbSearchURL(imdb) else { return .some(nil) }
+            guard case .data(let found) = await self.fetch(searchURL) else { return nil }
+            guard let qid = Wikidata.firstItem(found) else { return .some(nil) }
+            guard let linksURL = Wikidata.enwikiURL(qid), case .data(let links) = await self.fetch(linksURL) else { return nil }
+            return .some(Wikidata.enwikiArticle(links, qid: qid))
+        }
+    }
+
+    /// "tt0903747" from an IMDb address.
+    static func imdbID(in url: URL?) -> String? {
+        guard let url, url.host?.hasSuffix("imdb.com") == true else { return nil }
+        return url.pathComponents.first { $0.hasPrefix("tt") }
+    }
+
+    /// The episode's article, exactly: named as the episode, and described as that episode of
+    /// that season of that show ("7th episode of the 4th season of The Sopranos").
+    func wikipediaEpisode(_ details: MovieDetails) async -> URL? {
+        guard details.isEpisode, let name = details.episodeTitle, !name.isEmpty,
+              let season = details.season, let number = details.episode else { return nil }
+        let show = details.showTitle ?? details.title
+        let episode = TitleMatch.normalize(name), series = TitleMatch.normalize(show)
+        return await remembered("wikipedia-episode|\(series)|\(season)|\(number)|\(episode)") {
+            guard let url = Wikipedia.candidatesURL("\"\(name)\" \(show)") else { return .some(nil) }
+            guard case .data(let data) = await self.fetch(url) else { return nil }
+            return .some(Wikipedia.episodeArticle(data, named: episode, show: series, season: season, episode: number))
+        }
+    }
+
+    /// A page found once, remembered under `key` in memory and on disk, found or not (asked
+    /// again after `retryAfter` when not). `find` answers nil when the services couldn't be
+    /// asked (nothing is kept then), `.some(nil)` when there is no such page.
+    private func remembered(_ key: String, find: () async -> URL??) async -> URL? {
+        if let known = wikipediaLinks[key] { return known }
+        let file = Self.cacheDirectory.appendingPathComponent(Self.hash(key) + ".wiki")
+        if let saved = try? String(contentsOf: file, encoding: .utf8),
+           let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+           !saved.isEmpty || Date().timeIntervalSince(date) < Self.retryAfter {
+            let url = URL(string: saved)
+            wikipediaLinks[key] = .some(url)
+            return url
+        }
+        guard Self.isEnabled, let answer = await find() else { return nil }
+        wikipediaLinks[key] = .some(answer)
+        try? (answer?.absoluteString ?? "").write(to: file, atomically: true, encoding: .utf8)
+        return answer
+    }
+
+    // MARK: Picked titles
+
+    /// The entry the person picked, and for an episode that episode. Picks were made in Search
+    /// by Title's list for one evening (2026-11-29); one saved then is still looked up by it.
+    private func lookupPicked(_ t: MediaTitle, pick: String) async -> Outcome {
+        guard let colon = pick.firstIndex(of: ":") else { return .none }
+        let service = pick[..<colon], id = String(pick[pick.index(after: colon)...])
+        switch service {
+        case "tvmaze":
+            guard let showID = Int(id), let url = TVmaze.showURL(id: showID) else { return .none }
+            switch await fetch(url) {
+            case .failed: return .failed
+            case .notFound: return .none
+            case .data(let data):
+                guard let (show, _) = TVmaze.parseShowByID(data) else { return .none }
+                return await withEpisode(show, showID: showID, t)
+            }
+        case "wikipedia":
+            // Wanted by the article's own name, so its summary is taken whatever year it gives.
+            let wanted = MediaTitle(title: Wikipedia.split(id).base)
+            let outcome = await wikipediaArticle(id, wanted: wanted)
+            // A show's episodes are TVmaze's: asked for by the show's name and year.
+            guard case .found(let d, let partial) = outcome, d.showTitle != nil, t.isEpisode else { return outcome }
+            var named = MediaTitle(title: d.title, year: d.year)
+            named.season = t.season
+            named.episode = t.episode
+            if case .found(var e, let episodePartial) = await tvmaze(named) {
+                if e.cast.isEmpty { e.cast = d.cast }
+                if e.directors.isEmpty { e.directors = d.directors }
+                if e.writers.isEmpty { e.writers = d.writers }
+                return .found(e, partial: partial || episodePartial)
+            }
+            return outcome
+        case "imdb":
+            let key = OMDbClient.activeKey
+            guard !key.isEmpty, let url = OMDbClient.idURL(id, key: key) else { return .none }
+            switch await omdbFetch(url) {
+            case .failed: return .failed
+            case .notFound: return .none
+            case .data(let data):
+                guard var d = OMDbClient.parse(data, wanted: MediaTitle(title: OMDbClient.title(in: data) ?? t.title)) else { return .none }
+                var partial = false
+                if d.showTitle != nil, let episode = t.episode,
+                   let episodeURL = OMDbClient.episodeURL(title: d.title, season: t.season ?? 1, episode: episode, key: key) {
+                    switch await omdbFetch(episodeURL) {
+                    case .data(let episodeData): d = OMDbClient.parseEpisode(episodeData, into: d)
+                    case .notFound: break
+                    case .failed: partial = true
+                    }
+                    d.season = d.season ?? t.season
+                    d.episode = d.episode ?? t.episode
+                }
+                return .found(d, partial: partial)
+            }
+        default:
+            return .none
+        }
+    }
+
+    /// A show found on TVmaze, with the file's episode when it has one.
+    private func withEpisode(_ show: MovieDetails, showID: Int, _ t: MediaTitle) async -> Outcome {
+        guard let episode = t.episode, let episodeURL = TVmaze.episodeURL(showID: showID, season: t.season ?? 1, episode: episode) else {
+            return .found(show, partial: false)
+        }
+        let partial: Bool
+        switch await fetch(episodeURL) {
+        case .data(let episodeData): return .found(TVmaze.parseEpisode(episodeData, into: show), partial: false)
+        case .notFound: partial = false
+        case .failed: partial = true
+        }
+        var withNumbers = show
+        withNumbers.season = t.season
+        withNumbers.episode = episode
+        return .found(withNumbers, partial: partial)
     }
 
     /// One request, paced per service. 404 means "nothing there", any other trouble "failed".
@@ -550,6 +756,15 @@ enum Wikipedia {
         return components?.url
     }
 
+    /// "Face/Off" from https://en.wikipedia.org/wiki/Face/Off: everything after "/wiki/", a
+    /// slash included (the last part of the address alone was "Off", another article).
+    static func pageTitle(of article: URL) -> String? {
+        let path = article.path   // percent-decoded
+        guard let wiki = path.range(of: "/wiki/") else { return nil }
+        let title = String(path[wiki.upperBound...]).replacingOccurrences(of: "_", with: " ")
+        return title.isEmpty ? nil : title
+    }
+
     static func summaryURL(pageTitle: String) -> URL? {
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))
         guard let encoded = pageTitle.replacingOccurrences(of: " ", with: "_").addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
@@ -568,25 +783,72 @@ enum Wikipedia {
     private static let notFilms = ["disambiguation", "soundtrack", "novel", "song", "album", "video game", "character", "band", "comics", "play", "musical", "book", "magazine", "company"]
 
     /// The search result that is the wanted title, as a page title, or nil.
-    static func pickPage(_ data: Data, wanted: MediaTitle) -> String? {
+    static func pickPage(_ data: Data, wanted: MediaTitle) -> String? { pickPages(data, wanted: wanted).first }
+
+    /// The search results that are the wanted title by name, best first (the service's order
+    /// settles a tie), as page titles.
+    static func pickPages(_ data: Data, wanted: MediaTitle) -> [String] {
         guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              let results = (root["query"] as? [String: Any])?["search"] as? [[String: Any]] else { return nil }
-        var best: (String, Int)?
-        for r in results {
+              let results = (root["query"] as? [String: Any])?["search"] as? [[String: Any]] else { return [] }
+        var fitting: [(title: String, score: Int, rank: Int)] = []
+        for (rank, r) in results.enumerated() {
             guard let title = r["title"] as? String else { continue }
             let parts = split(title)
             if notFilms.contains(where: { parts.suffix.contains($0) }) { continue }
             // Article titles are canonical, so only the same title counts: "Heat 2" or "In the
-            // Heat of the Night" must not stand in for "Heat".
+            // Heat of the Night" must not stand in for "Heat", nor "Face" (1997) for "Face Off"
+            // (1997): the same year had lifted a name that only begins the same to a full score.
+            guard TitleMatch.score(candidate: parts.base, year: nil, wanted: MediaTitle(title: wanted.title)) >= 3 else { continue }
             var score = TitleMatch.score(candidate: parts.base, year: parts.year, wanted: wanted)
             guard score >= 3 else { continue }
             if parts.suffix.contains("film") || parts.suffix.contains("series") || parts.suffix.contains("miniseries") { score += 1 }
-            if score > (best?.1 ?? 0) { best = (title, score) }
+            fitting.append((title, score, rank))
         }
-        return best?.0
+        return fitting.sorted { ($0.score, -$0.rank) > ($1.score, -$1.rank) }.map(\.title)
     }
 
     private static let filmWords = ["film", "movie", "television", "tv series", "miniseries", "documentary", "anime", "series", "special"]
+
+    /// The articles for some words, with each one's short description and address, in one
+    /// request: how "More details…" finds an episode's article (`episodeArticle`).
+    static func candidatesURL(_ words: String) -> URL? {
+        var components = URLComponents(string: "https://en.wikipedia.org/w/api.php")
+        components?.queryItems = [
+            URLQueryItem(name: "action", value: "query"), URLQueryItem(name: "generator", value: "search"),
+            URLQueryItem(name: "gsrsearch", value: words), URLQueryItem(name: "gsrlimit", value: "15"),
+            URLQueryItem(name: "prop", value: "description|info"), URLQueryItem(name: "inprop", value: "url"),
+            URLQueryItem(name: "format", value: "json"), URLQueryItem(name: "formatversion", value: "2"),
+        ]
+        return components?.url
+    }
+
+    /// The article about an episode among a search's answers (`candidatesURL`), exactly: its
+    /// name the episode's (both `TitleMatch.normalize`d), "(Show)" after it or not, and its
+    /// description that episode of that season of that show: "7th episode of the 4th season
+    /// of The Sopranos". One described any other way doesn't count.
+    static func episodeArticle(_ data: Data, named episode: String, show: String, season: Int, episode number: Int) -> URL? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let pages = (root["query"] as? [String: Any])?["pages"] as? [[String: Any]] else { return nil }
+        let page = pages.sorted { ($0["index"] as? Int ?? 0) < ($1["index"] as? Int ?? 0) }.first { page in
+            guard let title = page["title"] as? String, let description = page["description"] as? String,
+                  TitleMatch.normalize(split(title).base) == episode,
+                  let numbers = episodeNumbers(description), numbers == (season, number) else { return false }
+            // The show named after "season of", whole: "of The Sopranos", not "of The Sopranos Club".
+            guard let of = description.range(of: "season of ", options: .caseInsensitive) else { return false }
+            return TitleMatch.normalize(String(description[of.upperBound...])) == show
+        }
+        return (page?["fullurl"] as? String).flatMap(URL.init)
+    }
+
+    /// (4, 7) from "7th episode of the 4th season of The Sopranos".
+    static func episodeNumbers(_ description: String) -> (season: Int, episode: Int)? {
+        let pattern = #"(\d+)(?:st|nd|rd|th) episode of the (\d+)(?:st|nd|rd|th) season"#
+        guard let match = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+                .firstMatch(in: description, range: NSRange(description.startIndex..., in: description)),
+              let e = Range(match.range(at: 1), in: description), let s = Range(match.range(at: 2), in: description),
+              let episode = Int(description[e]), let season = Int(description[s]) else { return nil }
+        return (season, episode)
+    }
 
     /// The article's summary as details, when it is about a film or show that fits the title.
     static func parseSummary(_ data: Data, wanted: MediaTitle) -> (details: MovieDetails, qid: String?)? {
@@ -609,6 +871,7 @@ enum Wikipedia {
         let image = ((original?["width"] as? Int ?? 0) <= 1200 ? original : nil) ?? thumbnail
         d.posterURL = (image?["source"] as? String).flatMap(URL.init)
         d.link = ((r["content_urls"] as? [String: Any])?["desktop"] as? [String: Any])?["page"].flatMap { $0 as? String }.flatMap(URL.init)
+        d.wikipediaURL = d.link
         if description.contains("series") || description.contains("television") { d.showTitle = parts.base }
         // "1995 crime drama film by Michael Mann": the director, until Wikidata says more.
         if let by = description.range(of: " by ") {
@@ -643,6 +906,42 @@ enum Wikidata {
         }
     }
 
+    /// The item whose IMDb number (P345) is `imdb`.
+    static func imdbSearchURL(_ imdb: String) -> URL? {
+        var components = URLComponents(string: "https://www.wikidata.org/w/api.php")
+        components?.queryItems = [
+            URLQueryItem(name: "action", value: "query"), URLQueryItem(name: "list", value: "search"),
+            URLQueryItem(name: "srsearch", value: "haswbstatement:P345=\(imdb)"), URLQueryItem(name: "srlimit", value: "1"),
+            URLQueryItem(name: "format", value: "json"),
+        ]
+        return components?.url
+    }
+
+    /// The first item a search (`imdbSearchURL`) found: "Q1079".
+    static func firstItem(_ data: Data) -> String? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let results = (root["query"] as? [String: Any])?["search"] as? [[String: Any]] else { return nil }
+        return results.first?["title"] as? String
+    }
+
+    /// An item's English Wikipedia article.
+    static func enwikiURL(_ qid: String) -> URL? {
+        var components = URLComponents(string: "https://www.wikidata.org/w/api.php")
+        components?.queryItems = [
+            URLQueryItem(name: "action", value: "wbgetentities"), URLQueryItem(name: "ids", value: qid),
+            URLQueryItem(name: "props", value: "sitelinks/urls"), URLQueryItem(name: "sitefilter", value: "enwiki"),
+            URLQueryItem(name: "format", value: "json"),
+        ]
+        return components?.url
+    }
+
+    static func enwikiArticle(_ data: Data, qid: String) -> URL? {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let entity = (root["entities"] as? [String: Any])?[qid] as? [String: Any],
+              let enwiki = (entity["sitelinks"] as? [String: Any])?["enwiki"] as? [String: Any] else { return nil }
+        return (enwiki["url"] as? String).flatMap(URL.init)
+    }
+
     static func entityURL(_ qid: String) -> URL? {
         URL(string: "https://www.wikidata.org/wiki/Special:EntityData/\(qid).json")
     }
@@ -651,8 +950,10 @@ enum Wikidata {
         var components = URLComponents(string: "https://www.wikidata.org/w/api.php")
         components?.queryItems = [
             URLQueryItem(name: "action", value: "wbgetentities"), URLQueryItem(name: "ids", value: ids.prefix(50).joined(separator: "|")),
-            // Names that are the same in every language now live under "mul", not "en".
-            URLQueryItem(name: "props", value: "labels"), URLQueryItem(name: "languages", value: "en|mul"),
+            // Names that are the same in every language now live under "mul", not "en". The
+            // English article of each, for a director's name to link to.
+            URLQueryItem(name: "props", value: "labels|sitelinks/urls"), URLQueryItem(name: "languages", value: "en|mul"),
+            URLQueryItem(name: "sitefilter", value: "enwiki"),
             URLQueryItem(name: "format", value: "json"),
         ]
         return components?.url
@@ -727,12 +1028,28 @@ enum Wikidata {
         return labels
     }
 
-    static func apply(_ c: Claims, labels: [String: String], to details: MovieDetails) -> MovieDetails {
+    /// Each entity's English Wikipedia article, from the same answer as `parseLabels`.
+    static func parseArticles(_ data: Data) -> [String: URL] {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let entities = root["entities"] as? [String: Any] else { return [:] }
+        var articles: [String: URL] = [:]
+        for (id, entity) in entities {
+            let enwiki = ((entity as? [String: Any])?["sitelinks"] as? [String: Any])?["enwiki"] as? [String: Any]
+            if let url = (enwiki?["url"] as? String).flatMap(URL.init) { articles[id] = url }
+        }
+        return articles
+    }
+
+    static func apply(_ c: Claims, labels: [String: String], articles: [String: URL] = [:], to details: MovieDetails) -> MovieDetails {
         var d = details
         func names(_ ids: [String]) -> [String] { ids.compactMap { labels[$0] } }
         // The director read from the article's description stands when Wikidata has no name.
         let directors = names(c.directors)
         if !directors.isEmpty { d.directors = directors }
+        // Each director's own article, as Wikidata links it: exactly that person.
+        var links: [String: URL] = [:]
+        for id in c.directors { if let name = labels[id], let url = articles[id] { links[name] = url } }
+        d.directorLinks = links
         d.writers = names(c.writers)
         d.cast = names(c.cast)
         if !c.genres.isEmpty { d.genres = names(c.genres).map { $0.replacingOccurrences(of: " film", with: "").capitalized } }
@@ -740,6 +1057,7 @@ enum Wikidata {
         if let minutes = c.durationMinutes, minutes > 0 { d.runtimeMinutes = minutes }
         if d.year == nil { d.year = c.year }
         if let imdb = c.imdbID { d.link = URL(string: "https://www.imdb.com/title/\(imdb)/") }
+        d.imdbID = c.imdbID ?? ""
         if c.isSeries, d.showTitle == nil { d.showTitle = d.title }
         if d.ratings.isEmpty { d.ratings = c.ratings }
         return d
@@ -760,6 +1078,15 @@ enum TVmaze {
 
     static func episodeURL(showID: Int, season: Int, episode: Int) -> URL? {
         URL(string: "https://api.tvmaze.com/shows/\(showID)/episodebynumber?season=\(season)&number=\(episode)")
+    }
+
+    /// One show by its number, as a pick names it (`MediaTitle.pick`).
+    static func showURL(id: Int) -> URL? { URL(string: "https://api.tvmaze.com/shows/\(id)") }
+
+    /// The show `showURL` answers with, whatever its name.
+    static func parseShowByID(_ data: Data) -> (MovieDetails, Int)? {
+        guard let r = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        return details(of: r)
     }
 
     /// One show, as TVmaze describes it, when it is the one wanted.
@@ -824,6 +1151,7 @@ enum TVmaze {
         d.synopsis = (r["summary"] as? String).map(stripHTML)
         d.posterURL = imageURL(r["image"])
         d.link = (r["url"] as? String).flatMap(URL.init)
+        d.imdbID = (r["externals"] as? [String: Any])?["imdb"] as? String ?? ""
         d.runtimeMinutes = (r["averageRuntime"] as? Int) ?? (r["runtime"] as? Int)
         return (d, id)
     }
@@ -837,6 +1165,7 @@ enum TVmaze {
         d.airDate = r["airdate"] as? String
         d.episodeSynopsis = (r["summary"] as? String).map(stripHTML)
         d.episodeImageURL = imageURL(r["image"])
+        d.episodeLink = (r["url"] as? String).flatMap(URL.init)
         if let runtime = r["runtime"] as? Int { d.runtimeMinutes = runtime }
         return d
     }
@@ -941,6 +1270,19 @@ enum OMDbClient {
         return components?.url
     }
 
+    /// One title by its IMDb number, as a pick names it (`MediaTitle.pick`).
+    static func idURL(_ imdbID: String, key: String) -> URL? {
+        var components = URLComponents(string: "https://www.omdbapi.com/")
+        components?.queryItems = [URLQueryItem(name: "apikey", value: key), URLQueryItem(name: "i", value: imdbID),
+                                  URLQueryItem(name: "plot", value: "full")]
+        return components?.url
+    }
+
+    /// The title an answer gives, so a pick is parsed as the very title it is.
+    static func title(in data: Data) -> String? {
+        clean(((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["Title"])
+    }
+
     static func episodeURL(title: String, season: Int, episode: Int, key: String) -> URL? {
         var components = URLComponents(string: "https://www.omdbapi.com/")
         components?.queryItems = [
@@ -990,6 +1332,7 @@ enum OMDbClient {
             return MovieDetails.Rating(source: source == "Internet Movie Database" ? "IMDb" : source, value: value)
         } ?? []
         if let id = clean(r["imdbID"]) { d.link = URL(string: "https://www.imdb.com/title/\(id)/") }
+        d.imdbID = clean(r["imdbID"]) ?? ""
         if (r["Type"] as? String) == "series" { d.showTitle = title }
         return d
     }
@@ -1004,6 +1347,7 @@ enum OMDbClient {
         d.season = clean(r["Season"]).flatMap { Int($0) }
         d.episode = clean(r["Episode"]).flatMap { Int($0) }
         if let rating = clean(r["imdbRating"]) { d.ratings.append(MovieDetails.Rating(source: "IMDb (episode)", value: "\(rating)/10")) }
+        if let id = clean(r["imdbID"]) { d.episodeLink = URL(string: "https://www.imdb.com/title/\(id)/") }
         if d.posterURL == nil { d.posterURL = clean(r["Poster"]).flatMap(URL.init) }
         return d
     }

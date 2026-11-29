@@ -21,6 +21,10 @@ struct DetailsView: View {
     /// The OpenSubtitles sheet, opened from the captions line or the section.
     @State private var searching = false
     @State private var details: MovieDetails?
+    /// For the details shown: "More details…"'s page, and Wikipedia's opening paragraphs (the
+    /// show's or film's, and the episode's), which take the place of TVmaze's (or OMDb's) words
+    /// when there are any.
+    @State private var leads: (for: MovieDetails, link: URL?, show: String?, episode: String?)?
     @State private var poster: NSImage?
     /// True when `poster` is a picture taken from the video file itself, no poster having
     /// been found online.
@@ -32,9 +36,6 @@ struct DetailsView: View {
     @State private var infoError: String?
     @State private var looking = false
     @State private var parsed: MediaTitle?
-    @State private var correcting = false
-    @State private var correctionTitle = ""
-    @State private var correctionYear = ""
     /// The captions the file and its folder hold, found once when the file has been read (and
     /// again when a subtitle file is attached). Worked out on every redraw, the folder was
     /// listed from the disk each time the panel drew.
@@ -107,7 +108,9 @@ struct DetailsView: View {
                                 heading(item)
                                 if !hideNotices { captionsLine(proxy) }
                                 captureBelow(item)
-                                if let details {
+                                if let found = details {
+                                    // Wikipedia's words, once they are in (`leads`).
+                                    let details = withLeads(found)
                                     facts(details)
                                     // (Not when it has nothing to say, or it leaves a gap.)
                                     if details.isEpisode, details.episodeSynopsis?.isEmpty == false || details.synopsis != nil {
@@ -119,21 +122,18 @@ struct DetailsView: View {
                                             .fixedSize(horizontal: false, vertical: true)
                                             .textSelection(.enabled)
                                     }
-                                    attribution(details)
+                                    attribution(found)
                                 } else if looking {
                                     HStack(spacing: 8) {
                                         ProgressView().controlSize(.small)
                                         Text("Looking up details…").font(.callout).foregroundStyle(.secondary)
                                     }
-                                } else if !onlineDetails {
-                                    // Nothing said: the line pointing to Settings was taken out at
-                                    // the user's word, 2026-11-20.
-                                    EmptyView()
-                                } else {
-                                    Text("No details were found for this title.")
-                                        .font(.callout).foregroundStyle(.secondary)
                                 }
-                                correctionButton
+                                // Nothing found, or online details off: nothing is said (the user's
+                                // word, 2026-11-29; "No details were found for this title." stood
+                                // here, and a line pointing to Settings until 2026-11-20).
+                                // "Not this title? Search again…" (and "Search by Title…") was
+                                // here; taken out with its search at the user's word, 2026-11-29.
                                 Divider()
                                 FileInfoSection(item: item, info: info, error: infoError, choices: captionChoices)
                                 actions(item)
@@ -166,6 +166,11 @@ struct DetailsView: View {
             }
             .sheet(isPresented: $searching) { SubtitleSearchView(item: current(item)) }
             .task(id: item.url) { await load(item) }
+            .task(id: details) {
+                guard let wanted = details else { return }
+                let found = await MetadataLookup.shared.moreDetails(for: wanted)
+                if wanted == details { leads = (wanted, found.link, found.show, found.episode) }
+            }
             .onChange(of: onlineDetails) { on in if on { Task { await load(item) } } }
             // A subtitle file attached to the video (downloaded, or chosen from the disk).
             .onChange(of: current(item).extraSubtitles) { _ in
@@ -207,9 +212,13 @@ struct DetailsView: View {
 
     /// One line under the title about closed captions, in the section's tint: which languages
     /// the video has, or just "No English captions" with the crossed-out mark when none is in
-    /// the Settings language. "Show" (or the line itself) scrolls to the captions section.
+    /// the Settings language. "Show" (or the line itself) scrolls to the captions section; when
+    /// an exact match was found online, "Add now!" stands in its place and adds it.
+    /// Its spacing is tight on purpose: the panel's content is 283 points beside its scroll bar,
+    /// and the line with both stars and "Add now!" needs about 271 of them (measured,
+    /// 2026-11-29). Anything wider pushes the whole panel past its edge.
     private func captionsLine(_ proxy: ScrollViewProxy) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 6) {
             if captionsProbing {
                 ProgressView().controlSize(.mini).frame(width: 20, height: 20)
             } else {
@@ -225,18 +234,28 @@ struct DetailsView: View {
                     // 2026-11-21), when OpenSubtitles has some. Its bubble opens by itself here
                     // only for a video that isn't playing; the video window has it then.
                     // (While casting, that window shows the casting controls, so it is here again.)
+                    // Without its checkmark here (`compact`): with both stars and the button at the
+                    // end, the line was wider than the panel and pushed the picture and the ratings
+                    // past its edge (the user's report from a MacBook, 2026-11-29).
                     FoundSubtitlesBadge(item: current(item), language: captionLanguage,
                                         announces: player.nowPlaying?.url != item.url || player.remoteDeviceName != nil,
+                                        compact: true,
                                         seeAll: { searching = true })
                 }
             }
             .layoutPriority(1)   // the text wraps; the button keeps its own width
-            Spacer(minLength: 8)
-            Button("Show") { scrollToCaptions(proxy) }
-                .fixedSize()
+            Spacer(minLength: 4)
+            if captionsMissing, let item {
+                // "Add now!" in its place when an exact match was found online.
+                CaptionsLineButton(item: current(item), language: captionLanguage) { scrollToCaptions(proxy) }
+            } else {
+                Button("Show") { scrollToCaptions(proxy) }
+                    .fixedSize()
+            }
         }
         .controlSize(.small)
-        .padding(10)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
         .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .onTapGesture { scrollToCaptions(proxy) }
@@ -341,9 +360,15 @@ struct DetailsView: View {
     private func heading(_ item: MediaItem) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(headingTitle(item))
-                .font(.title2.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
+                // Three points above the title-2 size (17 points on macOS, so 20): the user asked
+                // for one point more three times, 2026-11-28 and 29.
+                .font(.system(size: NSFont.preferredFont(forTextStyle: .title2).pointSize + 3, weight: .semibold))
+                // One line, the type made smaller until a long name fits (the user's request,
+                // 2026-11-29; it wrapped onto more lines). Down to half size, then cut short.
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 .textSelection(.enabled)
+                .help(headingTitle(item))
             if let details, let label = details.episodeLabel {
                 // The season and episode on one line and the episode's name under it. Joined
                 // with a colon they broke in the middle of the name in a panel this narrow.
@@ -394,9 +419,30 @@ struct DetailsView: View {
 
     private func facts(_ details: MovieDetails) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            if !details.directors.isEmpty { fact(details.directors.count == 1 ? "Director" : "Directors", details.directors.joined(separator: ", ")) }
+            if !details.directors.isEmpty { directorsFact(details) }
             if !details.writers.isEmpty { fact(details.writers.count == 1 ? "Writer" : "Writers", details.writers.joined(separator: ", ")) }
             if !details.cast.isEmpty { fact("Starring", details.cast.joined(separator: ", ")) }
+        }
+    }
+
+    /// The directors, each whose Wikipedia article Wikidata names a blue underlined link to it
+    /// (the user's request, 2026-11-29); a name with no article stays plain.
+    private func directorsFact(_ details: MovieDetails) -> some View {
+        var names = AttributedString()
+        for (index, name) in details.directors.enumerated() {
+            if index > 0 { names += AttributedString(", ") }
+            var run = AttributedString(name)
+            if let url = details.directorLinks?[name] {
+                run.link = url
+                run.foregroundColor = Color(nsColor: .linkColor)
+                run.underlineStyle = .single
+            }
+            names += run
+        }
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(details.directors.count == 1 ? "Director" : "Directors").font(.callout.weight(.medium)).frame(width: 64, alignment: .leading)
+            // Not selectable: links in selectable text don't always open on macOS.
+            Text(names).font(.callout).fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -405,6 +451,15 @@ struct DetailsView: View {
             Text(name).font(.callout.weight(.medium)).frame(width: 64, alignment: .leading)
             Text(value).font(.callout).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
         }
+    }
+
+    /// The details with Wikipedia's opening paragraphs in place of the source's words.
+    private func withLeads(_ details: MovieDetails) -> MovieDetails {
+        guard let leads, leads.for == details else { return details }
+        var shown = details
+        if let show = leads.show { shown.synopsis = show }
+        if let episode = leads.episode { shown.episodeSynopsis = episode }
+        return shown
     }
 
     private func episodeBlock(_ details: MovieDetails) -> some View {
@@ -418,60 +473,12 @@ struct DetailsView: View {
         }
     }
 
+    /// Under the details, "More details…" alone (the user's request, 2026-11-29). It was "Details
+    /// from TVmaze", a gray "Open page" and Refresh. Where the details came from is in the
+    /// link's tooltip; details are still asked for again by themselves as they age.
     private func attribution(_ details: MovieDetails) -> some View {
-        HStack(spacing: 4) {
-            Text(details.source == "Wikipedia" ? "Details from Wikipedia and Wikidata" : "Details from \(details.source)")
-            if let link = details.link {
-                Link(details.link?.host?.contains("imdb") == true ? "IMDb page" : "Open page", destination: link)
-            }
-            if let item {
-                Button("Refresh") { Task { await load(item, refresh: true) } }
-                    .buttonStyle(.link)
-                    .disabled(looking)
-                    .help("Asks for this title's details again, in case they have changed or came back incomplete")
-            }
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-    }
-
-    @ViewBuilder private var correctionButton: some View {
-        if onlineDetails, let item {
-            Button(details == nil ? "Search by Title…" : "Not this title? Search again…") {
-                correctionTitle = details?.title ?? parsed?.title ?? item.parsedTitle.title
-                correctionYear = (details?.year ?? parsed?.year).map(String.init) ?? ""
-                correcting = true
-            }
-            .controlSize(.small)
-            .popover(isPresented: $correcting, arrowEdge: .bottom) {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Search for the film or show by name").font(.headline)
-                    TextField("Title", text: $correctionTitle).textFieldStyle(.roundedBorder)
-                        .onSubmit { Task { await correct(item) } }
-                    TextField("Year (optional)", text: $correctionYear).textFieldStyle(.roundedBorder).frame(width: 140)
-                    if parsed?.isEpisode == true, let label = parsed?.episodeLabel {
-                        Text("\(label) stays as read from the file name.").font(.caption).foregroundStyle(.secondary)
-                    }
-                    HStack {
-                        Button("Use File Name") {
-                            Task {
-                                await MetadataLookup.shared.setTitle(nil, for: item.url)
-                                library.objectWillChange.send()   // the list shows the name too
-                                correcting = false
-                                await load(item)
-                            }
-                        }
-                        Spacer()
-                        Button("Cancel") { correcting = false }
-                        Button("Search") { Task { await correct(item) } }
-                            .keyboardShortcut(.defaultAction)
-                            .disabled(correctionTitle.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                }
-                .padding(16)
-                .frame(width: 320)
-            }
-        }
+        MoreDetailsLink(details: details, found: leads?.for == details ? leads?.link : nil)
+            .font(.caption)
     }
 
     /// Show in Finder only; playing is the row's and the bar's job (the user asked for no Play here).
@@ -503,11 +510,17 @@ struct DetailsView: View {
             details = cached
             await loadImages(cached, item: item)
         }
-        if onlineDetails, details == nil || refresh {
+        // Asked even with details on show from the cache: fresh ones come straight back from it,
+        // and ones due again are looked up and take their place. Until 1.1.5 build 15 the panel
+        // kept what the cache had, so details due again (a director's link added, say) never
+        // reached it (the user's report, 2026-11-29: "the director name is not linked").
+        if onlineDetails {
             let found = await MetadataLookup.shared.details(for: item.url, refresh: refresh)
             guard isShowing(item) else { return }
-            if found != nil || !refresh { details = found }
-            if let found { await loadImages(found, item: item) }
+            if found != details, found != nil || !refresh {
+                details = found
+                if let found { await loadImages(found, item: item) }
+            }
         }
         guard isShowing(item) else { return }
         looking = false
@@ -540,35 +553,42 @@ struct DetailsView: View {
             }
         }
     }
+}
 
-    private func correct(_ item: MediaItem) async {
-        let title = correctionTitle.trimmingCharacters(in: .whitespaces)
-        guard !title.isEmpty else { return }
-        var corrected = MediaTitle(title: title, year: Int(correctionYear.trimmingCharacters(in: .whitespaces)))
-        corrected.season = parsed?.season
-        corrected.episode = parsed?.episode
-        await MetadataLookup.shared.setTitle(corrected, for: item.url)
-        library.objectWillChange.send()   // the list shows the name too
-        correcting = false
-        details = nil; poster = nil; posterIsCapture = false; still = nil; stillLoadFailed = false
-        parsed = corrected
-        looking = true
-        var found = await MetadataLookup.shared.details(for: corrected, refresh: true)
-        if found == nil, corrected.year != nil {
-            // The year box keeps the file name's year, which is often the part that was wrong.
-            corrected.year = nil
-            found = await MetadataLookup.shared.details(for: corrected, refresh: true)
-            if found != nil {
-                await MetadataLookup.shared.setTitle(corrected, for: item.url)
-                if isShowing(item) { parsed = corrected }
+/// "More details…", blue and underlined like a web link (the user's requests, 2026-11-29): for
+/// an episode its own Wikipedia article, else its page at TVmaze; for a film or show its
+/// Wikipedia article, else its page where the details came from (`moreDetailsLink`). It was
+/// a gray "Open page" ("IMDb page" for IMDb) to the details' source.
+private struct MoreDetailsLink: View {
+    let details: MovieDetails
+    /// The page `MetadataLookup.moreDetails` found for these details, once it has.
+    let found: URL?
+
+    private var source: String {
+        details.source == "Wikipedia" ? "Wikipedia and Wikidata" : details.source
+    }
+
+    var body: some View {
+        // Until the page is found, the best known already: a film's own article (its `link` is
+        // IMDb's), an episode's page, the details' page.
+        if let link = found ?? details.wikipediaURL ?? (details.isEpisode ? details.episodeLink : nil) ?? details.link {
+            Link(destination: link) {
+                Text("More details\u{2026}")
+                    .underline()
+                    .foregroundColor(Color(nsColor: .linkColor))
             }
+            .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+            .help("Opens \(Self.site(link)) in your browser. Details from \(source).")
         }
-        // Another video picked while the search ran: the title is corrected, and the panel
-        // is left to the video it now shows.
-        guard isShowing(item) else { return }
-        details = found
-        if let found { await loadImages(found, item: item) }
-        looking = false
+    }
+
+    /// "Wikipedia", "TVmaze", "IMDb", or the site's address.
+    static func site(_ url: URL) -> String {
+        let host = url.host ?? ""
+        if host.hasSuffix("wikipedia.org") { return "Wikipedia" }
+        if host.hasSuffix("tvmaze.com") { return "TVmaze" }
+        if host.hasSuffix("imdb.com") { return "IMDb" }
+        return host.replacingOccurrences(of: "www.", with: "")
     }
 }
 
@@ -661,7 +681,7 @@ struct FileInfoSection: View {
         case .cast(let d): profile = .chromecast(model: d.model, capabilities: d.capabilities, settings: settings)
         }
         let audio = PlaybackController.preferredAudio(info)
-        let sub = PlaybackController.preferredSubtitle(choices, audio: audio)
+        let sub = PlaybackController.startingSubtitle(choices, audio: audio, added: item.extraSubtitles)
         return StreamPlanner.plan(info: info, file: item.url, profile: profile, settings: settings,
                                   audioIndex: audio?.index, subtitle: sub,
                                   subtitleIsText: sub.map { $0.isPicture && Prefs.bool(Prefs.ocrSubtitles) && PictureSubtitleOCR.supports($0, media: item.url) } ?? false,
@@ -702,7 +722,7 @@ struct SubtitleSection: View {
         // By the sound track it would start with. With none given, every video's sound
         // counted as foreign, and the panel said captions would come on for films in the
         // Settings language, where they don't.
-        return PlaybackController.preferredSubtitle(choices, audio: audio)
+        return PlaybackController.startingSubtitle(choices, audio: audio, added: item.extraSubtitles)
     }
     private var shown: SubtitleChoice? { userPicked ? pick : active }
 

@@ -40,7 +40,7 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   window with no way to send the video to a TV (the user's report, 2026-11-22): a **cast
   button** (`CastButton`) is now at the right end of the bar under the picture (the
   captions bar, or the casting bar while a TV plays) and beside full screen in the controls
-  over the picture, for a video with no bar. It opens the toolbar picker's choices (This
+  over the picture, for full screen, where there is no bar. It opens the toolbar picker's choices (This
   Mac, each Chromecast, AirPlay, Disconnect; `OutputMenuItems`) and is tinted while the
   video is on a TV.
 - **The video window stays in front of the main window** (new in 1.1.3). macOS brings forward
@@ -154,8 +154,13 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   scrollbar to drag, for a mouse with no wheel.
 - Under the title, a tinted **captions line**: "Closed Captions: English, Spanish", or — when
   the video has nothing in your subtitle language (a forced track in it counts) — a captions
-  symbol behind a red circle-and-slash with just "No English captions". "Show" (or clicking the line) scrolls to
-  the captions section, which lists what the video does have and the Find button.
+  symbol behind a red circle-and-slash with just "No English captions" (since 1.1.5 build 15
+  the symbol is a "CC" mark, as in the video window's bar). "Show" (or clicking the line) scrolls to
+  the captions section, which lists what the video does have and the Find button. When
+  OpenSubtitles has an exact match for the file (a subtitle made from this very file), a green
+  **Add now!** button ("Add match now!" for a few hours; too wide for the panel) stands where "Show" was and adds it in one click, with no bubble
+  ("Adding…" while it downloads; if the download fails, a small popover says why). A
+  same-release or close match keeps "Show", and its bubble says how near it is.
 - The foot of the panel is the **closed captions section**, in the same tint so it stands out:
   the languages the video has, the crossed-out note when yours is missing, a menu of every
   track and subtitle file with a button that turns the chosen one on while the video plays
@@ -217,9 +222,30 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   and a press that moves more than 4 points (a drag) never open the text box.
 - Titles are read from file names: "Heat.1995.1080p.BluRay.x264" is Heat (1995);
   "Sopranos.S1.E11", "Show.S02E05", "Series 3x07" and "Episode 4" are episodes. A result must
-  match the title (and the year, when both are known) or it is not shown. "Not this title?
-  Search again…" lets you correct the title and year for a file, and the correction is
-  remembered; a typed title that finds nothing with the file's year is tried again without it.
+  match the title (and the year, when both are known) or it is not shown. Until 1.1.5 build 15
+  "Not this title? Search again…" (or "Search by Title…") let you correct the title and
+  year; it was taken out, with its search, at the user's word (a correction made before
+  still counts). When nothing is found, the panel says nothing about it (it said "No
+  details were found for this title.").
+- Under the details, a blue underlined **More details…** link, and nothing else: for an
+  episode, the episode's own Wikipedia article or else its TVmaze page; for a film or show,
+  its Wikipedia article or else the page the details came from. Only an exact article
+  counts: a film's or show's is the one Wikidata ties to the same IMDb number (TVmaze gives
+  a show's), never one found by name alone ("The Office" is the article about every
+  version); an episode's must have the episode's name and be described as that episode of
+  that season of that show ("7th episode of the 4th season of The Sopranos"). Articles
+  found are kept on disk.
+- The description of a show and of an episode is the opening paragraph of that exact
+  Wikipedia article, when there is one, in place of TVmaze's (or OMDb's) words, which stay
+  when there is none (since 1.1.5 build 15). A film's already comes from Wikipedia.
+- The directors' names are blue underlined links to their Wikipedia articles, as Wikidata
+  links each director (asked for in the same request as their names); a name with no
+  article stays plain. Details from TVmaze and OMDb name no articles. Its tooltip names
+  the site and where the details came from. Until 1.1.5 build 15 the line read "Details
+  from TVmaze" (or Wikipedia and Wikidata, OMDb) with a gray "Open page" ("IMDb page") and
+  Refresh.
+- The film's or show's name at the top of the panel is 20 points, semibold (17 until 1.1.5
+  build 15), on one line: a long name is drawn smaller until it fits, down to half size.
 - Rows look up their details as soon as they appear. A video played the moment it is added
   waits up to six seconds for that lookup, so the title card and the Chromecast's screen get
   the real poster rather than a frame; the lookup carries on in the background either way.
@@ -281,20 +307,25 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   a silent copy that follows the device's position (the poster stands in until it has a
   picture), and the window keeps only play/pause and the timeline, which moves the position on
   the device. It goes back to its size when playback returns to this Mac. New in 1.1.3: the
-  picture's lower left corner shows where the video is and how long is left, in bold type
-  sized by the window: "14:08 (22m, 14s left)", the time in white and what is left in
-  yellow. What is left is counted to the end credits: the file's credits chapter when it has
+  picture's foot shows where the video is and how long is left, in bold type sized by the
+  window: the time in white in the lower left corner ("14:08") and what is left in yellow in
+  the lower right ("22m, 14s left"; since 1.1.5 build 15; before it, both sat together at the left, with
+  what is left in parentheses). What is left is counted to the end credits: the file's credits chapter when it has
   one, else the last 4% of the video (at least 30 seconds, at most a tenth), the point where a
-  video also counts as finished. Past it the line gives what is left of the file: "(1m, 40s
-  to the end)". An hour or more reads "(1h, 23m, 18s left)". Until the video's length is
+  video also counts as finished. Past it the line gives what is left of the file: "1m, 40s
+  to the end". An hour or more reads "1h, 23m, 18s left". Until the video's length is
   known only the time is shown.
 - **Video window footer:** a thin bar under the picture reads "Closed Captions: English,
-  Spanish" (or "No closed captions"; "in this video" followed it until 1.1.3) with the same menu as the playback bar.
-  Since 1.1.2 the bar is shown only for a video that has captions; with none there is no
-  bar, and Find Subtitles Online… is in the Subtitles menu and behind the playback bar's
-  button.
-- **"I don't care about subtitles"** (Settings > Subtitles) hides that footer and the Closed
-  Captions section of the details panel; the menus still work. Since 1.1.2 it is the first
+  Spanish" with the same menu as the playback bar. With nothing in your language it said
+  "No closed captions" ("in this video" followed it until 1.1.3); since 1.1.5 build 15 a
+  "CC" mark crossed out with a red circle and slash stands there instead, the words in its
+  tooltip.
+  From 1.1.2 the bar was shown only for a video that had captions; since 1.1.5 build 15 it
+  shows whenever a video plays, so the cast button at its right end is always there ("No
+  closed captions" for a video with none, whose menu has Find Subtitles Online…).
+- **"I don't care about subtitles"** (Settings > Subtitles) empties that footer down to the
+  cast button (until 1.1.5 build 15 it hid the bar) and hides the Closed Captions section of
+  the details panel; the menus still work. Since 1.1.2 it is the first
   setting on the page and does more: captions never come on by themselves and none are
   searched for as a video starts, whatever the rules below it say, and the rest of the page is
   grayed out until it is turned off. The rules keep their values and count again then.
@@ -332,9 +363,14 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   starts playing (searches cost nothing; downloads do, so nothing is downloaded until asked).
   When something is found, a pill beside "No closed captions" in the details panel and in the
   video window (whose captions bar then shows for that video) says how good a match it is:
-  "Exact match found" or "Same release found" in green, "Close match found" in blue. Only
+  "Exact match found" (with a gold star on each side) or "Same release found" in green, "Close match found" in blue. Only
   those likely to fit are offered: subtitles for the same title only (another source, or a
   name that says nothing) get no pill, bubble or card, and stay in Find Subtitles Online.
+  In the video window's bar the pill says what was found and what a click does: "Found
+  English subtitles, add now!" (in your subtitle language). For an exact match, with the
+  stars, the click adds it at once ("Adding English subtitles…"; a failure is explained in
+  a small popover); for a same-release (green) or close (blue) match it opens the bubble,
+  which says how near it is.
   A bubble opens from the pill once per video, tagged EXACT MATCH, SAME RELEASE or CLOSE MATCH: for a subtitle made from this very file, "Found subtitles for
   this movie (or show). Would you like to add them?"; otherwise it says how near the subtitle
   is to the file. Add Them downloads and adds it (on at once while the video plays), Not Now
@@ -483,7 +519,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - Keeps the Mac awake while serving a device.
 - Closing the main window quits the app. Closing the video window keeps a device playing, but
   pauses a video playing on this Mac; it also pauses if AirPlay ends while the window is closed,
-  rather than going on as sound alone. Play opens the window again.
+  rather than going on as sound alone. A video still loading when its window is closed comes
+  up paused, and its window stays closed (until 1.1.5 build 15 it played and the window came
+  back). Play opens the window again.
 
 ### Menus and shortcuts
 - **Driftcast:** About Driftcast (the full description, requirements, license and website),
@@ -755,7 +793,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   first; with nothing loaded, the toolbar's own picker is the fallback. Confirmed on an
   AirPlay TV.
 - The TV's own pause and seek panel shows the cleaned name, short enough not to wrap: an
-  episode is the show's name over "Season 4, Episode 7"; a film is its name, without the year
+  episode is its show and number on one line, "The Sopranos · Season 4, Episode 7", when
+  that is 40 characters or fewer, else the show's name over "Season 4, Episode 7" (always the
+  two lines until 1.1.5 build 15; a TV showed only the number); a film is its name, without the year
   once it has been found online (the title card showed it), with the year when it hasn't. The
   panel itself is drawn by the TV.
 - HLS streams for Apple devices use `master.m3u8`, where subtitles are a WebVTT rendition

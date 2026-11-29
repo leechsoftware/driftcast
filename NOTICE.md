@@ -157,9 +157,10 @@ The full policy is in `PRIVACY.md`, at <https://github.com/leechsoftware/driftca
 
 Film details come from Wikipedia (<https://en.wikipedia.org>; article text is available under
 the Creative Commons Attribution-ShareAlike license, and the details panel links to the
-article) and Wikidata (<https://www.wikidata.org>, CC0). Film posters shown from Wikipedia
-remain the property of their studios and are displayed, as Wikipedia displays them, to
-identify the film. Show details come from TVmaze (<https://www.tvmaze.com>, whose API asks
-for a link back, shown in the details panel). Ratings come optionally from OMDb
+article) and Wikidata (<https://www.wikidata.org>, CC0). The opening paragraphs shown for a
+show or an episode are also Wikipedia's when it has an article about exactly that title,
+linked the same way. Film posters shown from Wikipedia remain the property of their studios
+and are displayed, as Wikipedia displays them, to identify the film. Show details come from
+TVmaze (<https://www.tvmaze.com>). Ratings come optionally from OMDb
 (<https://www.omdbapi.com>), whose data derives from IMDb and the other sources named with
 each rating. Driftcast is not affiliated with any of them, and their data remains theirs.
