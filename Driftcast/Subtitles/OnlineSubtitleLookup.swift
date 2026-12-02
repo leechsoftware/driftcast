@@ -4,8 +4,11 @@ import Foundation
 /// captions in the subtitle language, so the panel can say a subtitle was found online and
 /// offer it (the user's request, 2026-11-21).
 ///
-/// Only searches: they cost nothing. Downloads are limited to a few a day, so one is made only
-/// when the person clicks Use.
+/// Searches cost nothing. Downloads are limited to a few a day, so one is made only when the
+/// person asks for it, or, with "Automatically install subtitles" on (Settings > Subtitles, and
+/// Install Automatically in the subtitle menus), for a found subtitle that should be in sync:
+/// one made from this very file or for the same release. That is downloaded and added to the
+/// video by itself, once a run per video (the user's request, 2026-12-01).
 ///
 /// What a lookup found is kept on disk (`online-subtitles.json`), so a video already looked up
 /// isn't searched again, even after a restart: a subtitle worth offering for 30 days, nothing or
@@ -42,11 +45,27 @@ final class OnlineSubtitleLookup: ObservableObject {
     /// By video path, the OpenSubtitles results that were added and then taken off again
     /// (out of sync, most likely): never offered or fetched for that video again.
     private var rejected: [String: Set<Int>] = [:]
+    /// Subtitle files that were installed by themselves, by path: the details panel says so
+    /// beside them. They come on as ones added by hand do.
+    @Published private(set) var automatic: Set<String> = []
+    /// Lookups whose subtitle is being downloaded to be installed by itself.
+    @Published private(set) var installing: Set<String> = []
+    /// Lookups an automatic install was tried for this run. One that failed (no downloads left
+    /// today, no network, a firewall) isn't tried again on every redraw; the offer stays, for a
+    /// click, until the video is shown or opened again (`autoFailedAt`).
+    private var autoTried: Set<String> = []
+    /// When an automatic install last failed, by lookup. Tried again when the video is next
+    /// shown or opened in the player, if a little time has passed: once a run left the offer
+    /// behind for good (the user's report from a MacBook, 2026-12-02).
+    private var autoFailedAt: [String: Date] = [:]
+    nonisolated static let autoRetryAfter: TimeInterval = 20
 
-    /// The file as written since Remove Subtitle came in. 1.1.4 wrote the lookups alone.
+    /// The file as written since Remove Subtitle came in. 1.1.4 wrote the lookups alone, and
+    /// files from before "Automatically install subtitles" have no `automatic`.
     private struct Store: Codable {
         var lookups: [String: Saved]
         var rejected: [String: Set<Int>]
+        var automatic: Set<String>?
     }
     /// Videos whose bubble has already opened by itself this run, so it pops up once only.
     private var announced: Set<String> = []
@@ -67,6 +86,7 @@ final class OnlineSubtitleLookup: ObservableObject {
         if let store = try? JSONDecoder().decode(Store.self, from: data) {
             saved = store.lookups.filter { Self.isFresh($0.value) }
             rejected = store.rejected
+            automatic = store.automatic ?? []
         } else if let entries = try? JSONDecoder().decode([String: Saved].self, from: data) {
             saved = entries.filter { Self.isFresh($0.value) }
         }
@@ -87,7 +107,7 @@ final class OnlineSubtitleLookup: ObservableObject {
     }
 
     private func write() {
-        let store = Store(lookups: saved, rejected: rejected)
+        let store = Store(lookups: saved, rejected: rejected, automatic: automatic)
         Self.writes.async {
             guard let data = try? JSONEncoder().encode(store) else { return }
             try? data.write(to: Self.file, options: .atomic)
@@ -103,6 +123,7 @@ final class OnlineSubtitleLookup: ObservableObject {
         if let id = OpenSubtitlesClient.fileID(ofDownloaded: file) {
             rejected[video.path, default: []].insert(id)
         }
+        automatic.remove(file.path)
         let prefix = video.path + "|"
         for key in Set(states.keys).union(saved.keys) where key.hasPrefix(prefix) {
             states[key] = nil
@@ -119,6 +140,8 @@ final class OnlineSubtitleLookup: ObservableObject {
     /// a close one. One for the same title only isn't offered anywhere; it may well be out of
     /// sync, and Find Subtitles Online still lists it (the user's call, 2026-11-21).
     func offer(for url: URL, language: String) -> OpenSubtitlesClient.Result? {
+        // One being installed by itself isn't offered: it is on its way.
+        if installsByItself(url, language: language) { return nil }
         switch states[Self.key(url, language)] {
         case .found(let best, _), .downloading(let best): return Self.isOffered(best) ? best : nil
         default: return nil
@@ -133,15 +156,23 @@ final class OnlineSubtitleLookup: ObservableObject {
     }
 
     /// Searches for the video once; a second call for the same video and language does nothing
-    /// (unless the first failed).
-    func look(for item: MediaItem, language: String) async {
+    /// (unless the first failed). With `player`, a subtitle found that should be in sync is
+    /// installed by itself when Settings say so (`installIfWanted`).
+    func look(for item: MediaItem, language: String, player: PlaybackController? = nil) async {
         let key = Self.key(item.url, language)
+        // Found already (shown elsewhere, or before the setting was turned on): installed now,
+        // if wanted. Otherwise the offer stayed hidden, waiting for an install nobody started.
+        if case .found = states[key] {
+            if let player { installIfWanted(for: item, language: language, player: player) }
+            return
+        }
         // "I don't care about subtitles": no looking, no offers.
         // A search that failed (no network) is tried again the next time the video is shown.
         guard states[key] == nil || states[key] == .failed, OpenSubtitlesClient.hasKey, !language.isEmpty,
               !Prefs.bool(Prefs.hideSubtitleNotices) else { return }
         if let entry = saved[key], Self.isFresh(entry) {
             states[key] = entry.best.map { State.found($0, count: entry.count) } ?? State.nothing
+            if let player { installIfWanted(for: item, language: language, player: player) }
             return
         }
         states[key] = .looking
@@ -156,9 +187,68 @@ final class OnlineSubtitleLookup: ObservableObject {
             let best = found.first(where: { !$0.foreignPartsOnly && !passedOver.contains($0.fileID) })
             states[key] = best.map { State.found($0, count: found.count) } ?? State.nothing
             remember(key, Saved(best: best, count: found.count, checked: Date()))
+            if let player { installIfWanted(for: item, language: language, player: player) }
         } catch {
             states[key] = .failed
         }
+    }
+
+    // MARK: Installing by itself
+
+    /// Whether a found subtitle is installed without being asked for, with "Automatically install
+    /// subtitles" on: one that should be in sync, made from this very file or for the same
+    /// release (the green ones). A close match may drift, so it stays an offer.
+    nonisolated static func installsByItself(_ result: OpenSubtitlesClient.Result) -> Bool { Match(result).inSync }
+
+    /// True while the video's found subtitle is being installed by itself, or is about to be.
+    /// It isn't offered then: the match is shown only to people with the setting off (the
+    /// user's request, 2026-12-01).
+    func installsByItself(_ url: URL, language: String) -> Bool {
+        let key = Self.key(url, language)
+        if installing.contains(key) { return true }
+        guard case .found(let best, _) = states[key] else { return false }
+        return wantsInstall(best, video: url) && !autoTried.contains(key)
+    }
+
+    private func wantsInstall(_ best: OpenSubtitlesClient.Result, video: URL) -> Bool {
+        Prefs.bool(Prefs.autoInstallSubtitles) && !Prefs.bool(Prefs.hideSubtitleNotices)
+            && Self.installsByItself(best)
+            // One was taken off this video before (out of sync): the next isn't put on by itself.
+            && rejectedResults(for: video).isEmpty
+    }
+
+    /// Downloads the found subtitle and adds it to the video by itself, when Settings say to
+    /// and it should be in sync. Once a run per video; a failed download leaves the offer.
+    /// Called when a lookup finds one, and when the setting is turned on.
+    func installIfWanted(for item: MediaItem, language: String, player: PlaybackController) {
+        let key = Self.key(item.url, language)
+        guard case .found(let best, _) = states[key], wantsInstall(best, video: item.url) else { return }
+        if autoTried.contains(key) {
+            guard let failed = autoFailedAt[key], Date().timeIntervalSince(failed) > Self.autoRetryAfter else { return }
+        }
+        autoTried.insert(key)
+        installing.insert(key)
+        // Its own task, so the download finishes even if the view that started it goes away.
+        Task {
+            let (file, _) = await download(for: item, language: language)
+            if let file {
+                autoFailedAt[key] = nil
+                noteInstalledByItself(file)
+                player.addSubtitleFile(file, to: item)
+            } else {
+                autoFailedAt[key] = Date()
+            }
+            installing.remove(key)
+        }
+    }
+
+    /// Whether a subtitle file attached to a video was installed by itself.
+    func installedByItself(_ file: URL) -> Bool { automatic.contains(file.path) }
+
+    /// Notes a subtitle file as installed by itself.
+    private func noteInstalledByItself(_ file: URL) {
+        automatic.insert(file.path)
+        write()
     }
 
     /// Downloads the found subtitle. The caller attaches it to the video. Nil, with the error
@@ -199,11 +289,16 @@ final class OnlineSubtitleLookup: ObservableObject {
             self = result.hashMatch ? .exact : result.releaseMatch ? .sameRelease : result.isClose ? .close : .titleOnly
         }
 
-        /// The pill beside "No closed captions".
+        /// Made from this very file or for its release, so it should be in sync (the green ones):
+        /// added in one click ("Add now") and, with the setting on, installed by itself.
+        nonisolated var inSync: Bool { self == .exact || self == .sameRelease }
+
+        /// The pill beside "No closed captions". A same-release match says "MATCH Found online"
+        /// (the user's wording, 2026-12-01; it said "Same release found" before).
         nonisolated var found: String {
             switch self {
             case .exact: return "Exact match found"
-            case .sameRelease: return "Same release found"
+            case .sameRelease: return "MATCH Found online"
             case .close: return "Close match found"
             case .titleOnly: return "Subtitles found online"
             }
@@ -232,9 +327,12 @@ final class OnlineSubtitleLookup: ObservableObject {
 
     /// The subtitle menus' item that adds a found subtitle, so it can be taken from where
     /// subtitles are chosen and not only from the bubble (the user's request, 2026-11-22):
-    /// "Add English Subtitles Found Online (Close Match)".
+    /// "Add English Subtitles Found Online (Close Match)". A same-release match has no
+    /// "(Same Release)" after it (the user's request, 2026-12-01).
     nonisolated static func menuTitle(_ result: OpenSubtitlesClient.Result, language: String) -> String {
-        "Add \(Lang.name(language) ?? language) Subtitles Found Online (\(Match(result).short))"
+        let title = "Add \(Lang.name(language) ?? language) Subtitles Found Online"
+        let match = Match(result)
+        return match == .sameRelease ? title : "\(title) (\(match.short))"
     }
 
     /// What the panel says about a found subtitle: how near it is to the file.

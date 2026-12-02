@@ -181,7 +181,7 @@ private struct AudioSettings: View {
 private struct SubtitleSettings: View {
     @AppStorage(Prefs.subtitleLanguage) private var language = "en"
     @AppStorage(Prefs.subtitleAuto) private var auto = SubtitleAuto.never.rawValue
-    @AppStorage(Prefs.autoSearchSubtitles) private var autoSearch = false
+    @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
     @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
     @AppStorage(Prefs.subtitleScale) private var scale = 1.0
     @AppStorage(Prefs.ocrSubtitles) private var ocr = true
@@ -207,11 +207,18 @@ private struct SubtitleSettings: View {
                     set: { auto = $0 ? SubtitleAuto.foreign.rawValue : SubtitleAuto.never.rawValue }))
                     .dimmedWhenDisabled()
                     .disabled(auto == SubtitleAuto.always.rawValue)
-                Toggle("Search OpenSubtitles when the video has none in this language", isOn: $autoSearch)
+                // "Search OpenSubtitles when the video has none in this language" and the
+                // paragraph under this section were taken out at the user's word, 2026-12-01.
+            }
+            .disabled(hideNotices)
+            // On by default (the user's request, 2026-12-01). A section of its own: it decides
+            // what is added to a video, not what comes on, which the rules above decide.
+            Section {
+                Toggle("Automatically install subtitles", isOn: $autoInstall)
                     .dimmedWhenDisabled()
-                    .disabled(auto == SubtitleAuto.never.rawValue || !OpenSubtitlesClient.hasKey)
+                    .disabled(!OpenSubtitlesClient.hasKey)
             } footer: {
-                Text("Nothing comes on by itself unless one of these is ticked. When the video has no captions in this language, OpenSubtitles can be asked for them as the video starts; that takes a few seconds and the best match is kept with the video.")
+                Text("When OpenSubtitles has subtitles made for the file, they are added to it by themselves.")
             }
             .disabled(hideNotices)
             Section {
@@ -230,7 +237,7 @@ private struct SubtitleSettings: View {
             .disabled(hideNotices)
         }
         .formStyle(.grouped)
-        .frame(height: 446)   // 390 points of content, measured off screen; the window sizes to this
+        .frame(height: 427)   // 371 points of content, measured off screen (2026-12-01, with "Automatically install subtitles" and without the search switch); the window sizes to this
     }
 }
 

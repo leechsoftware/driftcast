@@ -43,7 +43,7 @@ macOS 13 Ventura or later, Apple silicon and Intel. Free, under the GNU GPL v3. 
 - **Real seeking:** the device receives the complete playlist before conversion starts, so it shows the true duration and the TV remote can skip and scrub.
 - **Every Chromecast:** 1st to 3rd generation, Chromecast HD, Ultra, Chromecast with Google TV, Google TV Streamer, Nest Hub and TVs with Chromecast built in, each getting exactly what it can play. Google speakers get the sound.
 - **Apple TV and AirPlay 2 TVs** from Samsung, LG, Sony, Roku, Vizio, Hisense and others, with HEVC, HDR and Dolby audio passed through.
-- **Subtitles done properly:** text tracks in any encoding, subtitle files found beside the video, Blu-ray PGS and DVD VobSub read into text on your Mac, and a built-in OpenSubtitles search that downloads and turns a subtitle on in one step.
+- **Subtitles done properly:** text tracks in any encoding, subtitle files found beside the video, Blu-ray PGS and DVD VobSub read into text on your Mac, and a built-in OpenSubtitles lookup that installs subtitles made for your file by itself, or downloads and turns one on in one step.
 - **Film and show details:** poster, plot, cast, director, genres, age rating and IMDb, Rotten Tomatoes and Metacritic scores, with no account.
 - **A title card** with the poster before the film starts, playlists, resume, watched marks, preview frames on the timeline, media keys, and every control in a menu.
 - **Updates itself,** checking that each new version is signed by Leech Software before it is installed.

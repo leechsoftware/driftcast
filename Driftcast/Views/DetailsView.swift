@@ -18,6 +18,8 @@ struct DetailsView: View {
     @State private var captionsWantedUntil = Date.distantPast
     /// The language captions should be in (Settings > Subtitles); the crossed-out mark reports its absence.
     @AppStorage(Prefs.subtitleLanguage) private var captionLanguage = ""
+    /// Observed for the captions line: what is being installed, and what was installed by itself.
+    @ObservedObject private var online = OnlineSubtitleLookup.shared
     /// The OpenSubtitles sheet, opened from the captions line or the section.
     @State private var searching = false
     @State private var details: MovieDetails?
@@ -213,9 +215,11 @@ struct DetailsView: View {
     /// One line under the title about closed captions, in the section's tint: which languages
     /// the video has, or just "No English captions" with the crossed-out mark when none is in
     /// the Settings language. "Show" (or the line itself) scrolls to the captions section; when
-    /// an exact match was found online, "Add now!" stands in its place and adds it.
+    /// an exact or same-release match was found online, "Add now" stands in its place and adds it. Once
+    /// subtitles from OpenSubtitles are on the video, by "Add now" or installed by themselves,
+    /// "Remove" stands there instead, and a pill says when they came by themselves.
     /// Its spacing is tight on purpose: the panel's content is 283 points beside its scroll bar,
-    /// and the line with both stars and "Add now!" needs about 271 of them (measured,
+    /// and the line with both stars and "Add now" needs about 271 of them (measured,
     /// 2026-11-29). Anything wider pushes the whole panel past its edge.
     private func captionsLine(_ proxy: ScrollViewProxy) -> some View {
         HStack(spacing: 6) {
@@ -241,13 +245,23 @@ struct DetailsView: View {
                                         announces: player.nowPlaying?.url != item.url || player.remoteDeviceName != nil,
                                         compact: true,
                                         seeAll: { searching = true })
+                } else if let file = downloadedSubtitle, online.installedByItself(file) {
+                    // Where the found pill was (the user's request, 2026-12-01).
+                    AutoInstalledPill()
                 }
             }
             .layoutPriority(1)   // the text wraps; the button keeps its own width
             Spacer(minLength: 4)
             if captionsMissing, let item {
-                // "Add now!" in its place when an exact match was found online.
+                // "Add now" in its place when an exact or same-release match was found online. First, so a
+                // subtitle downloaded in another language doesn't put "Remove" in its place.
                 CaptionsLineButton(item: current(item), language: captionLanguage) { scrollToCaptions(proxy) }
+            } else if let file = downloadedSubtitle, let item {
+                // "Add now" turns into "Remove" once they are on, added by hand or by themselves
+                // (the user's request, 2026-12-01). Removed, they aren't put back by themselves.
+                Button("Remove") { player.removeSubtitleFile(file, from: current(item)) }
+                    .fixedSize()
+                    .help("Takes these subtitles off the video, for ones that aren't in sync. The next ones found aren't added by themselves.")
             } else {
                 Button("Show") { scrollToCaptions(proxy) }
                     .fixedSize()
@@ -260,6 +274,15 @@ struct DetailsView: View {
         .contentShape(RoundedRectangle(cornerRadius: 8))
         .onTapGesture { scrollToCaptions(proxy) }
         .help("Closed captions for this video; click to jump to the captions section")
+    }
+
+    /// The subtitle file from OpenSubtitles on the panel's video, whether added by hand or
+    /// installed by itself: the last one, while it is among the video's captions.
+    private var downloadedSubtitle: URL? {
+        guard let item, !captionsProbing else { return nil }
+        return player.removableSubtitles(for: current(item)).last { file in
+            OpenSubtitlesClient.fileID(ofDownloaded: file) != nil && captionChoices.contains(.external(file))
+        }
     }
 
     private var captionsText: String {
@@ -710,6 +733,7 @@ struct SubtitleSection: View {
     /// What OpenSubtitles has for a video with no captions in the subtitle language, looked up
     /// by itself (the user's request, 2026-11-21).
     @ObservedObject private var online = OnlineSubtitleLookup.shared
+    @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
     /// The menu's choice once the user has changed it; until then it mirrors what is on.
     @State private var pick: SubtitleChoice?
     @State private var userPicked = false
@@ -809,7 +833,8 @@ struct SubtitleSection: View {
             // A moment first, so arrowing down the list doesn't search for every row passed.
             try? await Task.sleep(nanoseconds: 700_000_000)
             guard !Task.isCancelled else { return }
-            await online.look(for: current, language: language)
+            // With the player, a match that should be in sync is installed by itself.
+            await online.look(for: current, language: language, player: player)
         }
         .onChange(of: item.url) { _ in userPicked = false }
         .onChange(of: choices) { now in
@@ -818,7 +843,8 @@ struct SubtitleSection: View {
         }
     }
 
-    private var lookupKey: String { "\(item.url.path)|\(missingLanguage ?? "")|\(probing)|\(player.info == nil)" }
+    /// With the setting in it, so turning "Automatically install subtitles" on installs what was found.
+    private var lookupKey: String { "\(item.url.path)|\(missingLanguage ?? "")|\(probing)|\(player.info == nil)|\(autoInstall)" }
 
     private var onlineState: OnlineSubtitleLookup.State? {
         guard let language = missingLanguage, !probing else { return nil }
@@ -859,6 +885,8 @@ struct SubtitleSection: View {
             Button("Find Subtitles Online…") { findOnline() }
             Button("Add Subtitle File…") { player.chooseSubtitleFile(for: current) }
             RemoveSubtitleMenu(item: current)
+            Divider()
+            Toggle("Install Automatically", isOn: $autoInstall)
         } label: {
             Text(shown?.label ?? "Off").lineLimit(1)
         }

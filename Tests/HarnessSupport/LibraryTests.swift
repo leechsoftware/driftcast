@@ -414,7 +414,7 @@ import Foundation
     check(who.title == "Doctor Who" && who.year == 2005 && who.season == 1 && who.episode == 1 && who.searchQuery == "Doctor Who 2005"
           && shogun.title == "Shogun" && shogun.year == 2024 && flash.title == "The Flash" && flash.year == 2014
           && theOffice.title == "The Office" && theOffice.country == "US" && theOffice.year == nil
-          && usBand.title == "This Is Us" && usBand.country == nil && who.tvLines(lookedUp: true).title.hasPrefix("Doctor Who 2005 "),
+          && usBand.title == "This Is Us" && usBand.country == nil && who.displayName.hasPrefix("Doctor Who 2005 "),
           "an episode: a year or country after the show's name is taken out for the lookup (\(who.title) \(who.year ?? 0), \(theOffice.title) \(theOffice.country ?? "-"))")
     check(who.asWritten == MediaTitle(title: "Doctor Who 2005", season: 1, episode: 1) && MediaTitle.parse(fileName: "Heat.1995").asWritten == nil,
           "an episode whose show's name was split can be asked for as written")

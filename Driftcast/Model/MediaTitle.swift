@@ -56,22 +56,16 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
     /// dots, quality, encoding, group and extension are left out.
     var displayName: String { titleTag.map { "\(shownTitle) \($0)" } ?? shownTitle }
 
-    /// The two lines on the TV's own pause and seek panel, each short enough not to wrap. An
-    /// episode is its show and number on one line, "The Sopranos · Season 4, Episode 7", when
-    /// that fits (`tvLineFits`), else the show's name over "Season 4, Episode 7" (the user's
-    /// request, 2026-11-29: a TV showed the number alone, with no name). A film is its name
-    /// alone, without the year once it has been found online (the poster card showed it); an
-    /// unknown film keeps the year, the only hint of which one it is.
+    /// The lines on the TV's own pause and seek panel. An episode is its season and episode
+    /// alone, "Season 4, Episode 7", without the show's name (the user's request, 2026-12-02;
+    /// from 2026-11-29 it was "The Sopranos · Season 4, Episode 7" when that fitted on a line,
+    /// else the name over the number). A film is its name alone, without the year once it has
+    /// been found online (the poster card showed it); an unknown film keeps the year, the only
+    /// hint of which one it is.
     func tvLines(lookedUp: Bool) -> (title: String, subtitle: String?) {
-        if isEpisode, let label = episodeLabel {
-            let oneLine = "\(shownTitle) \u{00B7} \(label)"
-            return oneLine.count <= Self.tvLineFits ? (oneLine, nil) : (shownTitle, label)
-        }
+        if isEpisode, let label = episodeLabel { return (label, nil) }
         return (lookedUp ? title : displayName, nil)
     }
-
-    /// The most characters a TV's panel shows on one line without cutting it short.
-    static let tvLineFits = 40
 
     private static let episodeMarkers: [NSRegularExpression] = [
         #"\bS(\d{1,2})\s*[-x]?\s*E(\d{1,3})\b"#,

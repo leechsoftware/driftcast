@@ -120,8 +120,6 @@ final class PlaybackController: ObservableObject {
     private var plannedSettings: EncoderSettings?
     /// The subtitle the next video starts with when the details panel picked one before pressing Play.
     private var startSubtitle: SubtitleStart = .automatic
-    /// Videos OpenSubtitles has already been asked about in this run (found or not).
-    private var autoSearched: Set<URL> = []
 
     /// How a video's first subtitle is chosen: the language rules in Settings, none, or a track
     /// the user picked before playback started.
@@ -356,35 +354,16 @@ final class PlaybackController: ObservableObject {
                 audioIndex = Self.preferredAudio(info)?.index
                 let audio = info.audio.first { $0.index == audioIndex }
                 let automatic = Self.startingSubtitle(subtitleChoices, audio: audio, added: item.extraSubtitles)
-                var searchOnline = false
                 switch startSubtitle {
-                case .automatic:
-                    subtitle = automatic
-                    // A forced track may have come on; the search still looks for a full one.
-                    searchOnline = !autoSearched.contains(item.url)
-                        && Self.shouldSearchOnline(choices: subtitleChoices, audio: audio)
+                case .automatic: subtitle = automatic
                 case .off: subtitle = nil
                 case .use(let choice): subtitle = subtitleChoices.contains(choice) ? choice : automatic
                 }
                 startSubtitle = .automatic   // one video only; the next starts by the rules again
                 tracksOwed = nil
-                if searchOnline {
-                    // Once per video per run, so a search that finds nothing isn't repeated on every replay.
-                    autoSearched.insert(item.url)
-                    let language = Prefs.string(Prefs.subtitleLanguage)
-                    phase = .preparing("Looking for \(Lang.name(language) ?? language) subtitles…")
-                    let found = await Self.findSubtitleOnline(for: item, language: language, within: 12)
-                    if stale() { return }
-                    if let found {
-                        library.attachSubtitle(found, toFile: item.url)
-                        nowPlaying?.extraSubtitles.append(found)
-                        // (The details panel's copy may have taken it up from the library already.)
-                        if infoItem?.url == item.url, infoItem?.extraSubtitles.contains(found) == false { infoItem?.extraSubtitles.append(found) }
-                        let choice = SubtitleChoice.external(found)
-                        if !subtitleChoices.contains(choice) { subtitleChoices.append(choice) }
-                        subtitle = choice
-                    }
-                }
+                // The search made here as the video started ("Search OpenSubtitles when the video
+                // has none in this language") was taken out at the user's word, 2026-12-01: the
+                // lookup with "Automatically install subtitles" finds them without the wait.
             }
 
             let settings = EncoderSettings.current()
@@ -927,7 +906,10 @@ final class PlaybackController: ObservableObject {
     }
 
     /// Attaches a subtitle file to a video (the playing one unless another is given) and, when
-    /// that video is the one playing, turns it on.
+    /// that video is the one playing, turns it on. One installed by itself ("Automatically
+    /// install subtitles") comes on too, as one added by hand does: it is in the Settings
+    /// language, which is the one to choose (the user's report from a MacBook, 2026-12-01:
+    /// installed, it said "Off").
     func addSubtitleFile(_ url: URL, to item: MediaItem? = nil) {
         guard let item = item ?? nowPlaying else { return }
         library.attachSubtitle(url, toFile: item.url)
@@ -1115,7 +1097,8 @@ final class PlaybackController: ObservableObject {
     /// Settings' rules pick (`preferredSubtitle`). An episode in English with the rule "when the
     /// audio is in another language" started with its just-added English subtitles off, and the
     /// details panel said "Off" (the user's report, 2026-11-29). Not with "I don't care about
-    /// subtitles", under which nothing comes on by itself.
+    /// subtitles", under which nothing comes on by itself. Files installed by themselves
+    /// ("Automatically install subtitles") count the same: installed, they are on.
     nonisolated static func startingSubtitle(_ choices: [SubtitleChoice], audio: MediaInfo.Audio?, added: [URL]) -> SubtitleChoice? {
         if !Prefs.bool(Prefs.hideSubtitleNotices) {
             let attached = added.map(SubtitleChoice.external).filter(choices.contains)
@@ -1133,34 +1116,6 @@ final class PlaybackController: ObservableObject {
         if let c = full.first(where: { !$0.isPicture }) ?? full.first { return c }
         // Failing a full track, a forced one (signs and foreign lines) in the language is better than nothing.
         return choices.first { $0.isForced && ($0.language == nil || Lang.matches($0.language, pref)) }
-    }
-
-    /// True when the rule wants subtitles, the video has none in the language, and Settings
-    /// allow OpenSubtitles to be asked for them (which needs a key).
-    nonisolated static func shouldSearchOnline(choices: [SubtitleChoice], audio: MediaInfo.Audio?) -> Bool {
-        guard Prefs.bool(Prefs.autoSearchSubtitles), OpenSubtitlesClient.hasKey, subtitlesWanted(audio: audio) else { return false }
-        let pref = Prefs.string(Prefs.subtitleLanguage)
-        return !choices.contains { Lang.matches($0.language, pref) && !$0.isForced }
-    }
-
-    /// Asks OpenSubtitles for the video's subtitles in `language` (the file's fingerprint first,
-    /// then its title, with the season and episode for a show) and downloads the best match.
-    /// Nil when nothing fits, the key is missing, or it takes longer than `seconds`.
-    nonisolated static func findSubtitleOnline(for item: MediaItem, language: String, within seconds: Double) async -> URL? {
-        await Deadline.first(within: seconds) {
-            guard let client = try? OpenSubtitlesClient.fromSettings() else { return nil }
-            do {
-                let found = try await OpenSubtitlesClient.searchVideo(item, language: language)
-                // One taken off this video before isn't fetched for it again.
-                let passedOver = await OnlineSubtitleLookup.shared.rejectedResults(for: item.url)
-                // Listed best first: made from this file, then for its release, then most downloaded.
-                // One that only covers the foreign-language lines isn't the film's subtitles.
-                guard let best = found.first(where: { !$0.foreignPartsOnly && !passedOver.contains($0.fileID) }) else { return nil }
-                return try await client.download(best, for: item.url)
-            } catch {
-                return nil
-            }
-        }
     }
 
     // MARK: Media keys and Now Playing

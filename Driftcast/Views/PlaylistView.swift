@@ -120,6 +120,15 @@ struct PlaylistView: View {
                     ToolbarItem(placement: .primaryAction) {
                         OutputPicker()
                     }
+                    // Settings a click away, with the window-wide controls on the right (the
+                    // user's request and choice of place, 2026-12-01): many people never find
+                    // the Driftcast menu's Settings… or ⌘,.
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { SettingsOpener.open() } label: {
+                            Label("Settings", systemImage: "gearshape")
+                        }
+                        .help("Open Driftcast's settings (⌘,)")
+                    }
                     ToolbarItem(placement: .primaryAction) {
                         Toggle(isOn: $showDetails) {
                             Label("Details", systemImage: "sidebar.trailing")

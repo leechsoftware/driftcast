@@ -335,6 +335,7 @@ struct SubtitleCommands: Commands {
     @AppStorage(Prefs.settingsTab) private var settingsTab = "general"
     // Read so that Larger and Smaller enable and disable as the size changes.
     @AppStorage(Prefs.subtitleScale) private var subtitleScale = 1.0
+    @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
 
     var body: some Commands {
         CommandMenu("Subtitles") {
@@ -378,6 +379,9 @@ struct SubtitleCommands: Commands {
             }
             Button("Read Subtitles Again") { player.readSubtitlesAgain() }
                 .disabled(!player.canReadSubtitlesAgain)
+            // Subtitles found online that should be in sync are added by themselves (the user's
+            // request, 2026-12-01); the same setting as in Settings > Subtitles.
+            Toggle("Install Automatically", isOn: $autoInstall)
             Divider()
             // While AirPlaying the TV draws the subtitles at its own size, so the size
             // controls (these and SubtitleSizeMenuItem's slider) are hidden, with a line saying

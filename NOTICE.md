@@ -144,9 +144,11 @@ three things, each of which can be avoided:
   the file itself, its path or anything about you) are sent to Wikipedia and Wikidata (films)
   and TVmaze (shows), and to OMDb when a key is set. Turn off "Look up posters and details
   online" in Settings > General to stop this.
-- Subtitle search, when you ask for it or when Settings > Subtitles lets Driftcast look for
-  missing subtitles as a video starts (off unless you turn it on): OpenSubtitles.com receives
-  the film's name and a fingerprint of the file.
+- Subtitles, for a video with no captions in your subtitle language when you select or play
+  it, and whenever you search: OpenSubtitles.com receives the film's name and a fingerprint of
+  the file. Subtitles made for the file or its release are then downloaded by themselves
+  unless "Automatically install subtitles" in Settings > Subtitles is off. Turn on "I don't
+  care about subtitles" there to stop the looking.
 - The update check: GitHub is asked for the newest release at launch and every eight hours, and
   the new version is downloaded from it when you choose Update Now. Turn off "Check for updates
   automatically" in Settings > General to stop this.

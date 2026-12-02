@@ -17,8 +17,15 @@ enum Prefs {
     static let autoSubtitles = "autoEnableSubtitles"
     /// When subtitles come on by themselves: a `SubtitleAuto` raw value.
     static let subtitleAuto = "turnOnSubtitles"
-    /// Ask OpenSubtitles for subtitles as a video starts when the rule wants them and the file has none.
+    /// Read by nothing since its switch, "Search OpenSubtitles when the video has none in this
+    /// language", was taken out at the user's word (2026-12-01): "Automatically install
+    /// subtitles" does the job without holding up the start. Kept so the key is known.
     static let autoSearchSubtitles = "searchSubtitlesAutomatically"
+    /// "Automatically install subtitles": when the lookup finds subtitles on OpenSubtitles that
+    /// should be in sync with the file (an exact or same-release match), they are downloaded and
+    /// added to the video by themselves, instead of being offered with "Add now". On unless
+    /// turned off (the user's request, 2026-12-01).
+    static let autoInstallSubtitles = "installSubtitlesAutomatically"
     /// "I don't care about subtitles": nothing comes on or is searched for by itself (see
     /// `SubtitleAuto.current`), the closed-caption notices are hidden (video window bar, details
     /// panel section), and the other subtitle settings are grayed out.
@@ -62,6 +69,7 @@ enum Prefs {
             autoSubtitles: false,
             subtitleAuto: SubtitleAuto.never.rawValue,
             autoSearchSubtitles: false,
+            autoInstallSubtitles: true,
             hideSubtitleNotices: false,
             subtitleScale: 1.0,
             resumePlayback: true,

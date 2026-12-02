@@ -227,6 +227,7 @@ struct VideoWindow: View {
     /// more than "No closed captions") or with subtitles found online (2026-11-21).
     private var showsCaptionsBar: Bool { player.nowPlaying != nil }
     @AppStorage(Prefs.subtitleLanguage) private var subtitleLanguage = ""
+    @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
     @ObservedObject private var online = OnlineSubtitleLookup.shared
 
     /// The playing video, once the player has read its list of captions, when none is in the
@@ -234,7 +235,8 @@ struct VideoWindow: View {
     private var lookupKey: String {
         guard let item = player.nowPlaying, player.info != nil, !hideNotices, !subtitleLanguage.isEmpty,
               !SubtitleChoice.hasAny(player.subtitleChoices, in: subtitleLanguage) else { return "" }
-        return item.url.path + "|" + subtitleLanguage
+        // With the setting in it, so turning "Automatically install subtitles" on installs what was found.
+        return item.url.path + "|" + subtitleLanguage + "|\(autoInstall)"
     }
 
     fileprivate var pictureMinimum: CGSize {
@@ -274,7 +276,8 @@ struct VideoWindow: View {
             guard !lookupKey.isEmpty, let item = player.nowPlaying else { return }
             try? await Task.sleep(nanoseconds: 700_000_000)
             guard !Task.isCancelled else { return }
-            await online.look(for: item, language: subtitleLanguage)
+            // With the player, a match that should be in sync is installed by itself.
+            await online.look(for: item, language: subtitleLanguage, player: player)
         }
         .onAppear {
             fitWindow(casting: castingName != nil)
@@ -561,6 +564,7 @@ struct CaptionsFooter: View {
 /// playback bar and the video window's footer.
 struct SubtitleMenuItems: View {
     @EnvironmentObject private var player: PlaybackController
+    @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
 
     var body: some View {
         Button { player.selectSubtitle(nil) } label: {
@@ -577,6 +581,7 @@ struct SubtitleMenuItems: View {
         Button("Find Subtitles Online…") { player.showSubtitleSearch = true }
         Button("Add Subtitle File…") { player.chooseSubtitleFile() }
         RemoveSubtitleMenu()
+        Toggle("Install Automatically", isOn: $autoInstall)
         if player.canReadSubtitlesAgain { Button("Read Subtitles Again") { player.readSubtitlesAgain() } }
         Divider()
         SubtitleSizeMenu()

@@ -769,7 +769,7 @@ private func openSubtitlesChecks() {
           && OnlineSubtitleLookup.describe(close) == "Close to this file, so it is likely in sync."
           && OnlineSubtitleLookup.describe(unknown) == "For this title, not this file, so it may be out of sync.",
           "OpenSubtitles lookup: the panel says how near the found subtitle is")
-    check(OnlineSubtitleLookup.Match(same).found == "Same release found" && OnlineSubtitleLookup.Match(close).found == "Close match found"
+    check(OnlineSubtitleLookup.Match(same).found == "MATCH Found online" && OnlineSubtitleLookup.Match(close).found == "Close match found"
           && OnlineSubtitleLookup.Match(unknown).found == "Subtitles found online" && OnlineSubtitleLookup.Match(unknown).tag == "SAME TITLE ONLY",
           "OpenSubtitles lookup: the pill and the tag say how good a match was found")
     check(OnlineSubtitleLookup.isOffered(same) && OnlineSubtitleLookup.isOffered(close) && !OnlineSubtitleLookup.isOffered(unknown)
@@ -778,6 +778,16 @@ private func openSubtitlesChecks() {
     var exactResult = unknown; exactResult.hashMatch = true
     check(OnlineSubtitleLookup.Match(exactResult).found == "Exact match found" && OnlineSubtitleLookup.Match(exactResult).tag == "EXACT MATCH",
           "OpenSubtitles lookup: a subtitle made from this file is an exact match")
+    // "Automatically install subtitles" (2026-12-01): only the matches that should be in sync go
+    // on by themselves; a close one may drift, so it stays an offer.
+    check(OnlineSubtitleLookup.installsByItself(exactResult) && OnlineSubtitleLookup.installsByItself(same)
+          && !OnlineSubtitleLookup.installsByItself(close) && !OnlineSubtitleLookup.installsByItself(unknown)
+          && !OnlineSubtitleLookup.installsByItself(far),
+          "OpenSubtitles lookup: exact and same-release matches install by themselves, close ones stay an offer")
+    let hazMatt = "The.Sopranos.S04E08.1080p.Bluray.10bit.x265.AAC.51-HazMatt"
+    check(ReleaseMatch.isSameRelease(hazMatt, as: hazMatt + ".mp4")
+          && !ReleaseMatch.isSameRelease("The.Sopranos.S04E07.1080p.Bluray.10bit.x265.AAC.51-HazMatt", as: hazMatt + ".mp4"),
+          "OpenSubtitles: a video named after a subtitle's release is that release, and not the episode before it")
     let now = Date()
     let foundEntry = OnlineSubtitleLookup.Saved(best: close, count: 3, checked: now.addingTimeInterval(-20 * 86_400))
     let noneEntry = OnlineSubtitleLookup.Saved(best: nil, count: 0, checked: now.addingTimeInterval(-2 * 86_400))
@@ -790,6 +800,12 @@ private func openSubtitlesChecks() {
           "OpenSubtitles lookup: a result not worth offering is looked up again after 3 days")
     check(OnlineSubtitleLookup.menuTitle(close, language: "en") == "Add English Subtitles Found Online (Close Match)",
           "OpenSubtitles lookup: the subtitle menus' item says the language and how good the match is (\(OnlineSubtitleLookup.menuTitle(close, language: "en")))")
+    check(OnlineSubtitleLookup.menuTitle(same, language: "en") == "Add English Subtitles Found Online"
+          && OnlineSubtitleLookup.menuTitle(exactResult, language: "en") == "Add English Subtitles Found Online (Exact Match)",
+          "OpenSubtitles lookup: a same-release match's menu item has no \"(Same Release)\" (\(OnlineSubtitleLookup.menuTitle(same, language: "en")))")
+    check(OnlineSubtitleLookup.Match(exactResult).inSync && OnlineSubtitleLookup.Match(same).inSync
+          && !OnlineSubtitleLookup.Match(close).inSync && !OnlineSubtitleLookup.Match(unknown).inSync,
+          "OpenSubtitles lookup: exact and same-release matches get \"Add now!\", close ones \"Show\"")
     let savedBack = (try? JSONEncoder().encode(["k": foundEntry])).flatMap { try? JSONDecoder().decode([String: OnlineSubtitleLookup.Saved].self, from: $0) }
     check(savedBack?["k"]?.best == close && savedBack?["k"]?.count == 3,
           "OpenSubtitles lookup: a saved lookup reads back as it was written")

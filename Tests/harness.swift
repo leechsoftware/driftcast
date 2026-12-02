@@ -53,20 +53,16 @@ Prefs.defaults.set(SubtitleAuto.always.rawValue, forKey: Prefs.subtitleAuto)
 let alwaysPick = PlaybackController.preferredSubtitle(summaryChoices, audio: nil)
 check(alwaysPick?.language == "spa" && alwaysPick?.isPicture == true, "always: the Spanish track comes on even though it is a picture track")
 check(PlaybackController.subtitlesWanted(audio: nil), "always: subtitles are wanted")
-check(!PlaybackController.shouldSearchOnline(choices: summaryChoices, audio: nil), "no online search while the video has Spanish subtitles")
 Prefs.defaults.set("fr", forKey: Prefs.subtitleLanguage)
 check(PlaybackController.preferredSubtitle(summaryChoices, audio: nil) == nil, "always, French wanted: nothing in French, so nothing comes on")
-Prefs.defaults.set(true, forKey: Prefs.autoSearchSubtitles)
-check(PlaybackController.shouldSearchOnline(choices: summaryChoices, audio: nil) == OpenSubtitlesClient.hasKey, "French missing: OpenSubtitles is asked only when a key exists (\(OpenSubtitlesClient.hasKey))")
 Prefs.defaults.set(SubtitleAuto.never.rawValue, forKey: Prefs.subtitleAuto)
 check(!PlaybackController.subtitlesWanted(audio: nil) && PlaybackController.preferredSubtitle(summaryChoices, audio: nil) == nil, "never: nothing comes on by itself")
 // "I don't care about subtitles" overrides the rule that is set, and gives it back
 Prefs.defaults.set("fr", forKey: Prefs.subtitleLanguage)
 Prefs.defaults.set(SubtitleAuto.always.rawValue, forKey: Prefs.subtitleAuto)
 Prefs.defaults.set(true, forKey: Prefs.hideSubtitleNotices)
-check(SubtitleAuto.current == .never && !PlaybackController.subtitlesWanted(audio: nil)
-      && !PlaybackController.shouldSearchOnline(choices: summaryChoices, audio: nil),
-      "don't care about subtitles: nothing is wanted or searched for, though Always and the search are ticked")
+check(SubtitleAuto.current == .never && !PlaybackController.subtitlesWanted(audio: nil),
+      "don't care about subtitles: nothing is wanted, though Always is ticked")
 Prefs.defaults.set("es", forKey: Prefs.subtitleLanguage)
 check(PlaybackController.preferredSubtitle(summaryChoices, audio: nil) == nil, "don't care about subtitles: a track in the language stays off")
 Prefs.defaults.set(false, forKey: Prefs.hideSubtitleNotices)
@@ -98,6 +94,8 @@ do {
           "added subtitles: nothing comes on by itself with \"I don't care about subtitles\"")
 }
 for key in [Prefs.subtitleLanguage, Prefs.subtitleAuto, Prefs.autoSearchSubtitles, Prefs.hideSubtitleNotices] { Prefs.defaults.removeObject(forKey: key) }
+// "Automatically install subtitles" is on until it is turned off (the user's request, 2026-12-01).
+check(Prefs.bool(Prefs.autoInstallSubtitles), "Settings: subtitles found online that match are installed by themselves unless turned off")
 
 // Planning
 let settings = EncoderSettings.current()
@@ -939,9 +937,9 @@ let everyday: [(String, String)] = [
 ]
 check(heat.tvLines(lookedUp: true) == ("Heat", nil) && heat.tvLines(lookedUp: false) == ("Heat (1995)", nil),
       "TV panel: a film found online drops its year, an unknown one keeps it")
-check(rarbg.tvLines(lookedUp: true) == ("The Sopranos \u{00B7} Season 4, Episode 7", nil) && rarbg.tvLines(lookedUp: false) == ("The Sopranos \u{00B7} Season 4, Episode 7", nil)
-      && MediaTitle.parse(fileName: "Marvels.Agents.of.S.H.I.E.L.D.S02E05.720p").tvLines(lookedUp: true).subtitle == "Season 2, Episode 5",
-      "TV panel: an episode is its show and number on one line when that fits, else the show's name over its season and episode")
+check(rarbg.tvLines(lookedUp: true) == ("Season 4, Episode 7", nil) && rarbg.tvLines(lookedUp: false) == ("Season 4, Episode 7", nil)
+      && MediaTitle.parse(fileName: "Marvels.Agents.of.S.H.I.E.L.D.S02E05.720p").tvLines(lookedUp: true) == ("Season 2, Episode 5", nil),
+      "TV panel: an episode is its season and episode alone, without the show's name")
 // Subtitle release names against the video's file name
 let video = "The.Sopranos.S04E07.1080p.BluRay.x265-RARBG"
 let releaseCases: [(String, Bool, String)] = [

@@ -9,11 +9,11 @@ your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so nearly any file plays on nearly
 any device without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.3 as of 20 November 2026 (not yet released). It is
+This document describes version 1.1.6 (build 16) as of 2 December 2026 (not yet released). It is
 written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
 version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)" or "since
-1.1.2", and what changed in 1.1.3 "(new in 1.1.3)" or "since 1.1.3".
+1.1.2", what changed in 1.1.3 "(new in 1.1.3)" or "since 1.1.3", and so on through 1.1.6.
 
 ---
 
@@ -158,9 +158,34 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   the symbol is a "CC" mark, as in the video window's bar). "Show" (or clicking the line) scrolls to
   the captions section, which lists what the video does have and the Find button. When
   OpenSubtitles has an exact match for the file (a subtitle made from this very file), a green
-  **Add now!** button ("Add match now!" for a few hours; too wide for the panel) stands where "Show" was and adds it in one click, with no bubble
-  ("Adding…" while it downloads; if the download fails, a small popover says why). A
-  same-release or close match keeps "Show", and its bubble says how near it is.
+  **Add now** button ("Add match now!" for a few hours, too wide for the panel, then "Add now!"
+  until 2026-12-01) stands where "Show" was and adds it in one click, with no bubble
+  ("Adding…" while it downloads; if the download fails, a small popover says why). Since
+  2026-12-01 a same-release match has the button too, its pill reading "MATCH Found online"
+  (the user's wording; "Same release found" before). A close match keeps "Show", and its
+  bubble says how near it is.
+  **Installed automatically** (since 1.1.6; the user's request, 2026-12-01): with
+  "Automatically install subtitles" on, as it is unless turned off, an exact or same-release
+  match (the green ones, made for this file or its release, so they should be in sync) isn't
+  offered at all. It is downloaded and added by itself as soon as the lookup finds it
+  (`OnlineSubtitleLookup.installIfWanted`), once a run per video: the pill reads
+  "Installing automatically…" while it downloads, then "Installed automatically" under
+  "Closed Captions: English". A close match is still offered as before. Once subtitles from
+  OpenSubtitles are on the video, by themselves or by "Add now", Add Them or a menu, the
+  button at the end of the line is **Remove**, which takes them off; after that, nothing is
+  installed by itself for that video again, and the next match found is offered instead.
+  A failed download (no downloads left today, no network, a firewall such as LuLu) leaves the
+  offer for a click, and is tried again by itself when the video is shown again or opened in
+  the player, 20 seconds or more later (only once a run until 2026-12-02). The "found, add
+  them?" bubble doesn't open by itself for such a match while the setting is on. Subtitles installed by themselves come on, as ones added by hand
+  do, whatever the "Turn on" rules say (during playback at once): they are in the Settings
+  language, which is the one to choose. For a few hours they followed the rules instead, and on a
+  MacBook left at the default rule they installed but the menus said "Off" (the user's
+  report, 2026-12-01). Which ones came by themselves is kept
+  in `online-subtitles.json`. The setting is a switch of its own in Settings > Subtitles,
+  below the rules, with one line under it, and **Install Automatically** is a checkmark item
+  in the Subtitles menu, the details panel's captions menu, and the video window's and
+  playback bar's subtitle menus; turning it on installs what was already found.
 - The foot of the panel is the **closed captions section**, in the same tint so it stands out:
   the languages the video has, the crossed-out note when yours is missing, a menu of every
   track and subtitle file with a button that turns the chosen one on while the video plays
@@ -291,11 +316,12 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **Nothing comes on by itself** unless asked: Settings > Subtitles has "Always turn on closed
   captions" and "Turn them on when the audio is in another language", in the caption language
   you choose. When one is ticked, a full track in that language is used, else a forced one
-  (signs and foreign lines) in it. With "Search OpenSubtitles when the video has
-  none in this language" on, a video that lacks them is looked up as it
-  starts — fingerprint first, then title (season and episode for a show) — and the best match
-  is downloaded, kept with the video and turned on; this takes a few seconds and is tried once
-  per video per run.
+  (signs and foreign lines) in it. Until 1.1.6, "Search OpenSubtitles when the video
+  has none in this language" made a video that lacked them wait a few seconds as it started
+  while OpenSubtitles was asked and the best match downloaded; the switch, the search and the
+  paragraph under the section were taken out at the user's word (2026-12-01), since the
+  lookup with "Automatically install subtitles" finds them without the wait. The key is
+  still defined (`Prefs.autoSearchSubtitles`) but nothing reads it.
 - **While casting** the video window shrinks to half its size and shows the video under a gray
   veil with a big streaming mark and "Connected to <device>". Under that, new in 1.1.3, two
   short lines say what the file is and what is being done to it: "4K Dolby Vision · HEVC ·
@@ -326,8 +352,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **"I don't care about subtitles"** (Settings > Subtitles) empties that footer down to the
   cast button (until 1.1.5 build 15 it hid the bar) and hides the Closed Captions section of
   the details panel; the menus still work. Since 1.1.2 it is the first
-  setting on the page and does more: captions never come on by themselves and none are
-  searched for as a video starts, whatever the rules below it say, and the rest of the page is
+  setting on the page and does more: captions never come on by themselves and nothing is
+  looked up or installed by itself, whatever the rules below it say, and the rest of the page is
   grayed out until it is turned off. The rules keep their values and count again then.
 - **Subtitle size** is one setting from 60% to 200%, remembered between launches: a slider in
   the menu bar's Subtitles menu (with Larger ⌥⌘= and Smaller ⌥⌘− above it), a Subtitle Size
@@ -360,17 +386,18 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   can have no CLOSE results. The hearing-impaired column was taken out (the user's request,
   2026-11-21). **Looked up by itself** (new in 1.1.4): a video with no captions in the subtitle
   language is searched for on OpenSubtitles as soon as the details panel shows it or it
-  starts playing (searches cost nothing; downloads do, so nothing is downloaded until asked).
+  starts playing (searches cost nothing; downloads do, so nothing was downloaded until asked,
+  until "Automatically install subtitles" came in with 1.1.6).
   When something is found, a pill beside "No closed captions" in the details panel and in the
   video window (whose captions bar then shows for that video) says how good a match it is:
-  "Exact match found" (with a gold star on each side) or "Same release found" in green, "Close match found" in blue. Only
+  "Exact match found" (with a gold star on each side) or "MATCH Found online" (a same-release match; "Same release found" until 2026-12-01) in green, "Close match found" in blue. Only
   those likely to fit are offered: subtitles for the same title only (another source, or a
   name that says nothing) get no pill, bubble or card, and stay in Find Subtitles Online.
   In the video window's bar the pill says what was found and what a click does: "Found
-  English subtitles, add now!" (in your subtitle language). For an exact match, with the
-  stars, the click adds it at once ("Adding English subtitles…"; a failure is explained in
-  a small popover); for a same-release (green) or close (blue) match it opens the bubble,
-  which says how near it is.
+  English subtitles, add now" (in your subtitle language; with a "!" until 2026-12-02). For an exact match (with the
+  stars) or, since 2026-12-01, a same-release one, the click adds it at once ("Adding
+  English subtitles…"; a failure is explained in a small popover); for a close (blue) match
+  it opens the bubble, which says how near it is.
   A bubble opens from the pill once per video, tagged EXACT MATCH, SAME RELEASE or CLOSE MATCH: for a subtitle made from this very file, "Found subtitles for
   this movie (or show). Would you like to add them?"; otherwise it says how near the subtitle
   is to the file. Add Them downloads and adds it (on at once while the video plays), Not Now
@@ -392,12 +419,13 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   playlist (`Library.detachSubtitle`), turns subtitles off if it was on, and leaves the file
   on the Mac. One that came from OpenSubtitles (told by the result number in its name,
   `OpenSubtitlesClient.fileID(ofDownloaded:)`) is remembered per video in
-  `online-subtitles.json` and is passed over from then on, by the lookup and by the search
-  made as a video starts; the video is looked up afresh, so the next best can be offered. **In the subtitle menus**
+  `online-subtitles.json` and is passed over from then on by the lookup; the video is looked
+  up afresh, so the next best can be offered. **In the subtitle menus**
   (the user's request, 2026-11-22: the match showed only in the bubble and the card): when
   the lookup has a likely match for the video, the Subtitles menu, the details panel's
   captions menu and the video window's CC menu carry an item named for it, "Add English
-  Subtitles Found Online (Close Match)" (`OnlineSubtitleLookup.menuTitle`), which downloads
+  Subtitles Found Online (Close Match)" (`OnlineSubtitleLookup.menuTitle`; a same-release
+  match has no "(Same Release)" since 2026-12-01), which downloads
   it, adds it and turns it on in one click (`PlaybackController.addFoundSubtitle`); a
   failure shows in an alert, a menu having nowhere to say it. The item goes once the video
   has subtitles in the language. For an episode of a show the window says
@@ -525,7 +553,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 
 ### Menus and shortcuts
 - **Driftcast:** About Driftcast (the full description, requirements, license and website),
-  Check for Updates… (also a button in the About window), Settings…
+  Check for Updates… (also a button in the About window), Settings… (since 1.1.6 also
+  a gear button in the main window's toolbar, between the cast button and Details; the user's
+  request and choice of place, 2026-12-01)
 - **File:** Open… (⌘O) and Add Videos… (⇧⌘O) (new in 1.1.2; before, Add Videos… was ⌘O and
   there was no Open…), New Playlist (⇧⌘N), Details (⌘I; since 1.1.3 a window of its own,
   disabled with no video selected or playing), Show in Finder (⇧⌘R), Export Watched Videos…
@@ -538,7 +568,7 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **Output:** This Mac, Apple TV or AirPlay TV…, every Chromecast found (speakers in a
   submenu), Disconnect from Chromecast, Search for Devices Again.
 - **Subtitles:** Off, every subtitle track and file, Add Subtitle File…, Find Subtitles
-  Online…, Larger Subtitles (⌥⌘=), Smaller Subtitles (⌥⌘−), the Subtitle Size slider (these
+  Online…, Install Automatically (a checkmark item, since 1.1.6), Larger Subtitles (⌥⌘=), Smaller Subtitles (⌥⌘−), the Subtitle Size slider (these
   three are hidden while AirPlaying), Subtitle Settings…
 - **Help:** Driftcast Help, Report a Problem…, Driftcast on GitHub,
   Driftcast Website, Show Error Log (new in 1.1.1).
@@ -581,7 +611,7 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   Plus 5.1, lossless FLAC, stereo AAC); Chromecast stereo codec (AAC or Opus); pass through
   Dolby surround to Chromecast.
 - **Subtitles:** always turn on closed captions; turn them on when the audio is in another
-  language; caption language; search OpenSubtitles when the video has none in that language;
+  language; caption language; automatically install subtitles (on unless turned off);
   convert picture subtitles to text; subtitle size; "I don't care
   about subtitles".
 - Changing a conversion setting while a video plays re-plans and restarts the stream at the
@@ -793,9 +823,10 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   first; with nothing loaded, the toolbar's own picker is the fallback. Confirmed on an
   AirPlay TV.
 - The TV's own pause and seek panel shows the cleaned name, short enough not to wrap: an
-  episode is its show and number on one line, "The Sopranos · Season 4, Episode 7", when
-  that is 40 characters or fewer, else the show's name over "Season 4, Episode 7" (always the
-  two lines until 1.1.5 build 15; a TV showed only the number); a film is its name, without the year
+  episode is its season and episode alone, "Season 4, Episode 7", without the show's name
+  (the user's request, 2026-12-02; in 1.1.5 build 15 it was "The Sopranos · Season 4,
+  Episode 7" when that fitted on a line, else the name over the number, and before that always
+  the two lines); a film is its name, without the year
   once it has been found online (the title card showed it), with the year when it hasn't. The
   panel itself is drawn by the TV.
 - HLS streams for Apple devices use `master.m3u8`, where subtitles are a WebVTT rendition
@@ -920,7 +951,7 @@ Network: TCP 48100 inbound from the device (any port if 48100 is busy), TCP 8009
 Chromecast, Bonjour (mDNS) for discovery, outbound HTTPS to en.wikipedia.org, www.wikidata.org and api.tvmaze.com (film and show
 details, switchable),
 www.omdbapi.com (only with a key), api.github.com and github.com (update check and download) and
-api.opensubtitles.com (only when you search). macOS 15 and later ask once for
+api.opensubtitles.com (for a video with no captions in your language, and when you search). macOS 15 and later ask once for
 local-network permission.
 
 ---

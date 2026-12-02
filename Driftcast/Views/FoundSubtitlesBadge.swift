@@ -4,6 +4,8 @@ import SwiftUI
 /// (`OnlineSubtitleLookup`), with a bubble that offers them. The bubble opens by itself the
 /// first time they are found for a video, and again whenever the mark is clicked (the user's
 /// request, 2026-11-21). Nothing shows when Settings say "I don't care about subtitles".
+/// A match that is being installed by itself ("Automatically install subtitles") isn't offered:
+/// "Installing automatically…" stands in its place until it is on the video.
 struct FoundSubtitlesBadge: View {
     let item: MediaItem
     let language: String
@@ -11,13 +13,13 @@ struct FoundSubtitlesBadge: View {
     /// video window for the video playing, the details panel for one only selected.
     var announces = true
     /// In the video window's captions bar the words say what was found and what a click does,
-    /// "Found English subtitles, add now!", and for an exact match the click adds it at once, as
-    /// "Add now!" does in the details panel (the user's request, 2026-11-28). Any other
+    /// "Found English subtitles, add now", and for an exact match the click adds it at once, as
+    /// "Add now" does in the details panel (the user's request, 2026-11-28). Any other
     /// match still opens the bubble, which says how near it is (close matches were given the
     /// one click too, then taken back at the user's word the same evening).
     var inPlayer = false
     /// Without the checkmark when the stars are there, for the details panel's narrow line: with
-    /// both stars and "Add now!" beside it, the pill was too wide for the panel (2026-11-29).
+    /// both stars and "Add now" beside it, the pill was too wide for the panel (2026-11-29).
     var compact = false
     /// The full search; the window it opens over depends on where the mark is.
     var seeAll: () -> Void
@@ -25,6 +27,8 @@ struct FoundSubtitlesBadge: View {
     @ObservedObject private var online = OnlineSubtitleLookup.shared
     @EnvironmentObject private var player: PlaybackController
     @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
+    // Read so the pill comes back at once when the setting is turned off.
+    @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
     @State private var open = false
     @State private var error: String?
 
@@ -33,20 +37,24 @@ struct FoundSubtitlesBadge: View {
         if case .downloading = online.state(for: item.url, language: language) { return true } else { return false }
     }
 
-    /// In the player: "Found English subtitles, add now!" (the user's wording, 2026-11-28), for
+    /// In the player: "Found English subtitles, add now" (the user's wording, 2026-11-28; the "!"
+    /// was dropped on 2026-12-02, as on the details panel's button), for
     /// every match; the color, and the stars for an exact one, say how good it is, and the
     /// bubble that a lesser match opens says how near it is.
     private func words(_ match: OnlineSubtitleLookup.Match) -> String {
         guard inPlayer else { return match.found }
         let subtitles = Lang.name(language).map { "\($0) subtitles" } ?? "subtitles"
         if adding { return "Adding \(subtitles)\u{2026}" }
-        return "Found \(subtitles), add now!"
+        return "Found \(subtitles), add now"
     }
 
     var body: some View {
-        if !hideNotices, let best {
+        if !hideNotices, online.installsByItself(item.url, language: language) {
+            AutoInstalledPill(installing: true)
+        } else if !hideNotices, let best {
             let match = OnlineSubtitleLookup.Match(best)
-            let addsAtOnce = inPlayer && match == .exact
+            // Exact and same-release (the green ones) add in one click, as "Add now" does.
+            let addsAtOnce = inPlayer && match.inSync
             Button { if addsAtOnce { add() } else { open.toggle() } } label: {
                 // The mark with words, in a pill: what was found and how good a match it is.
                 // An exact match has a gold star on each side of its words.
@@ -80,7 +88,11 @@ struct FoundSubtitlesBadge: View {
             .background(Color.clear.popover(isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } }),
                                             arrowEdge: .bottom) { AddFailedNote(error: error ?? "") })
             .onAppear {
-                guard announces, online.firstAnnouncement(for: item.url, language: language) else { return }
+                // Not for a match that installs by itself: shown only because its download
+                // failed, it is tried again, and a bubble asking about it was the "match found,
+                // add it?" message the user didn't want with automatic installing (2026-12-02).
+                guard announces, !(autoInstall && match.inSync),
+                      online.firstAnnouncement(for: item.url, language: language) else { return }
                 // After the window has settled, or the bubble points at where the mark was.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { open = true }
             }
@@ -110,6 +122,31 @@ struct AddFailedNote: View {
         }
         .padding(14)
         .frame(width: 300, alignment: .leading)
+    }
+}
+
+/// "Installed automatically" in a green pill, where the found pill was, for subtitles from
+/// OpenSubtitles that were added to the video by themselves; "Installing automatically…" while
+/// they download (the user's wording, 2026-12-01). Green, as a match that should be in sync is.
+struct AutoInstalledPill: View {
+    var installing = false
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: installing ? "arrow.down.circle.fill" : "checkmark.circle.fill")
+            Text(installing ? "Installing automatically\u{2026}" : "Installed automatically")
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .foregroundStyle(.green)
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(Capsule().fill(Color.green.opacity(0.16)))
+        .overlay(Capsule().strokeBorder(Color.green.opacity(0.45), lineWidth: 1))
+        .help(installing ? "Downloading subtitles made for this video from OpenSubtitles"
+                         : "Found on OpenSubtitles, made for this video, and added by themselves. Turn this off in Settings > Subtitles.")
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -210,7 +247,7 @@ struct FoundSubtitlesBubble: View {
 }
 
 extension OnlineSubtitleLookup {
-    /// Downloads the found subtitle and adds it to the video, as Add Them and "Add now!"
+    /// Downloads the found subtitle and adds it to the video, as Add Them and "Add now"
     /// do. The error when the download failed; nil when it was added (or there was nothing to add).
     func addFound(to video: MediaItem, language: String, player: PlaybackController) async -> Error? {
         let (file, failure) = await download(for: video, language: language)
@@ -221,12 +258,12 @@ extension OnlineSubtitleLookup {
 
 /// The button at the end of the details panel's captions line for a video with no captions in
 /// the subtitle language. When OpenSubtitles has an exact match for the file (made from this
-/// very file), it is "Add now!" ("Add match now!" until the line proved too wide for the
+/// very file), it is "Add now" ("Add match now!" until the line proved too wide for the
 /// panel), which downloads it and adds it in one click, with no bubble (the user's request
-/// and wording, 2026-11-28 and 29); otherwise it is "Show", which scrolls
-/// to the captions section. A match that isn't exact stays a choice made in the bubble, since
-/// it may be out of sync (close matches had the button for a few minutes that evening; the
-/// user took it back).
+/// and wording, 2026-11-28 and 29); since 2026-12-01 a same-release match ("MATCH Found
+/// online") has it too, in place of "Show". Otherwise it is "Show", which scrolls to the
+/// captions section: a close match stays a choice made in the bubble, since it may be out of
+/// sync (close matches had the button for a few minutes on 2026-11-28; the user took it back).
 struct CaptionsLineButton: View {
     let item: MediaItem
     let language: String
@@ -240,16 +277,17 @@ struct CaptionsLineButton: View {
     private var state: OnlineSubtitleLookup.State? { online.state(for: item.url, language: language) }
     private var found: OpenSubtitlesClient.Result? {
         guard !hideNotices, let best = online.offer(for: item.url, language: language),
-              OnlineSubtitleLookup.Match(best) == .exact else { return nil }
+              OnlineSubtitleLookup.Match(best).inSync else { return nil }
         return best
     }
     private var adding: Bool { if case .downloading = state { return true } else { return false } }
 
     var body: some View {
         if let found {
-            // "Add now!", not "Add match now!": the longer words made the line wider than the
+            // "Add now", not "Add match now!": the longer words made the line wider than the
             // details panel (the user's choice, 2026-11-29).
-            Button(adding ? "Adding\u{2026}" : "Add now!") { add() }
+            // "Add now", without the "!" since 2026-12-01 (the user's wording).
+            Button(adding ? "Adding\u{2026}" : "Add now") { add() }
                 .buttonStyle(.borderedProminent)
                 .tint(OnlineSubtitleLookup.Match(found).color)
                 .disabled(adding)

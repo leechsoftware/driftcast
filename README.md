@@ -262,7 +262,7 @@ Conversion produces **Dolby Digital Plus 5.1** (640 kbps), lossless **FLAC** up 
 
 ## Subtitles done properly
 
-- **Automatic downloads from OpenSubtitles.** If a video has no subtitles in your language, Driftcast can find them for you. It searches OpenSubtitles using the file itself and the movie or episode title, puts the subtitles made for your exact release first so they stay in sync, and downloads and turns on the best match automatically.
+- **Automatic downloads from OpenSubtitles.** If a video has no subtitles in your language, Driftcast looks on OpenSubtitles for you, using the file itself and the movie or episode title. Subtitles made for your exact file or release, which stay in sync, are installed automatically; others are offered with one click. Turn this off with "Automatically install subtitles" in Settings > Subtitles, or Install Automatically in the Subtitles menu.
 - **Text subtitles inside the file:** SRT, ASS/SSA, WebVTT, MOV text, MicroDVD, SubViewer, JACOsub, SAMI, RealText, STL, MPL2, PJS and VPlayer, sent as real text rather than drawn into the picture.
 - **Subtitle files beside the video** are found automatically: `.srt`, `.ass`, `.ssa`, `.vtt`, `.smi`, `.sami`, with language and "forced" read from the name.
 - **Picture subtitles become text:** Blu-ray PGS and DVD VobSub, in an MKV or as `.sup` and `.idx` files, are read with Apple's Vision framework and cached.
