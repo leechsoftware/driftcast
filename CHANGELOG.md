@@ -3,6 +3,21 @@
 What is new and what was fixed in each version, newest first. Downloads and the notes for
 earlier versions are on the [releases page](https://github.com/leechsoftware/driftcast/releases).
 
+## 1.1.6 (2 December 2026)
+
+### New
+
+- **Subtitles install themselves:** a new "Automatically install subtitles" setting, on by default. Subtitles found online that match your file are added and turned on in your Settings language.
+- **Install Automatically** is a checkmark item in the subtitle menus.
+- **"Installed automatically"** pill under the poster, with a Remove button to take them off.
+- **A Settings gear** is in the main window's toolbar, by the Details button.
+
+### Changed
+
+- **The subtitle menu** no longer shows "(Same Release)" after a found match.
+- **"Search OpenSubtitles when the video has none"** was removed, so videos no longer pause at the start to search.
+- **The privacy notes, README and descriptions** match all of this.
+
 ## 1.1.5 (26 November 2026)
 
 ### Fixes

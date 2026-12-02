@@ -9,7 +9,7 @@ your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so nearly any file plays on nearly
 any device without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.6 (build 16) as of 2 December 2026 (not yet released). It is
+This document describes version 1.1.6 (build 16), released 2 December 2026. It is
 written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
 version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)" or "since
