@@ -24,7 +24,7 @@ struct DetailsView: View {
     @State private var searching = false
     @State private var details: MovieDetails?
     /// For the details shown: "More details…"'s page, and Wikipedia's opening paragraphs (the
-    /// show's or film's, and the episode's), which take the place of TVmaze's (or OMDb's) words
+    /// show's or film's, and the episode's), which take the place of TVmaze's words
     /// when there are any.
     @State private var leads: (for: MovieDetails, link: URL?, show: String?, episode: String?)?
     @State private var poster: NSImage?

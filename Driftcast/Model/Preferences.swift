@@ -37,9 +37,8 @@ enum Prefs {
     static let autoPlayNext = "autoPlayNext"
     static let ocrSubtitles = "ocrPictureSubtitles"
     static let autoUpdateCheck = "checkForUpdatesAutomatically"
-    /// Posters, plot, people and ratings from Apple, TVmaze and OMDb.
+    /// Posters, plot, people and ratings from Wikipedia, Wikidata and TVmaze.
     static let onlineDetails = "lookUpDetailsOnline"
-    static let omdbKey = "omdbAPIKey"
     /// A few seconds of poster and title before a video starts.
     static let titleCard = "showTitleCard"
     /// Whether the details panel beside the playlist is open.

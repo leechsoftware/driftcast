@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// Looks for a newer release on GitHub (`UpdateConfig.repository`) at launch and every eight
-/// hours while running, and offers it in a dialog with the release's notes and a link to its
+/// Looks for a newer release on GitHub (`UpdateConfig.repository`) at launch and every 40
+/// minutes while running, and offers it in a dialog with the release's notes and a link to its
 /// page: Update Now (downloads it, checks it is signed by Leech Software, closes Driftcast and
 /// reopens the new copy; see `UpdateInstaller`), Remind Me Later (asked again eight hours on,
 /// or at the next launch) or Skip This Version (never for that version). Automatic checking is
@@ -60,7 +60,7 @@ final class Updater: ObservableObject {
         set { UserDefaults.standard.set(newValue, forKey: Key.skipped) }
     }
 
-    /// Checks shortly after launch and then every eight hours, while automatic checks are on.
+    /// Checks shortly after launch and then every 40 minutes, while automatic checks are on.
     /// First it sees to what an earlier run left: an update that didn't go in, and staging
     /// folders beside the app.
     func start() {
@@ -183,10 +183,10 @@ final class Updater: ObservableObject {
                 // Not asked again this run: the download is on its way.
                 self.remindAfter = .distantFuture
             case .later:
-                self.remindAfter = Date.now.addingTimeInterval(UpdateConfig.checkInterval)
+                self.remindAfter = Date.now.addingTimeInterval(UpdateConfig.remindInterval)
                 self.remindTask?.cancel()
                 self.remindTask = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(UpdateConfig.checkInterval))
+                    try? await Task.sleep(for: .seconds(UpdateConfig.remindInterval))
                     guard !Task.isCancelled else { return }
                     self?.present(activating: false)
                 }

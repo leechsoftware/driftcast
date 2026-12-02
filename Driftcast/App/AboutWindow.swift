@@ -81,7 +81,7 @@ struct AboutView: View {
                         row("Subtitles", "SRT, ASS and WebVTT files and subtitle tracks inside the video. Picture subtitles from Blu-ray and DVD (PGS, VobSub) are read into text. OpenSubtitles search is built in.")
                     }
                     section("Film and show details", "star") {
-                        para("The details panel shows each video's poster, plot, director, writers, cast, genres, age rating and running time, and for an episode its show, number, name and synopsis. Films come from Wikipedia and Wikidata and shows from TVmaze, with no account needed; a free OMDb key adds IMDb, Rotten Tomatoes and Metacritic ratings. Only the title read from the file name is sent, and the lookup can be turned off in Settings > General.")
+                        para("The details panel shows each video's poster, plot, director, writers, cast, genres, age rating and running time, and for an episode its show, number, name and synopsis. Films come from Wikipedia and Wikidata, with their IMDb, Rotten Tomatoes and Metacritic ratings, and shows from TVmaze, with no account needed. Only the title read from the file name is sent, and the lookup can be turned off in Settings > General.")
                     }
                     section("What you need", "desktopcomputer") {
                         bullet("macOS 13 Ventura or later, on an Apple silicon or Intel Mac.")

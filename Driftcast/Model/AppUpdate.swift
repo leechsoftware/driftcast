@@ -6,8 +6,14 @@ enum UpdateConfig {
     /// With no repository the app never checks and shows no update controls.
     static let repository = "leechsoftware/driftcast"
 
-    /// How often a running copy looks again, after the check at launch.
-    static let checkInterval: TimeInterval = 8 * 3_600
+    /// How often a running copy looks again, after the check at launch: every 40 minutes (the
+    /// user's request, 2026-12-02; eight hours before). One request each time, well inside
+    /// GitHub's 60 an hour per network address.
+    static let checkInterval: TimeInterval = 40 * 60
+
+    /// How long Remind Me Later puts an offered update off. Still eight hours: at the check's
+    /// 40 minutes, the dialog would come back soon after being put away.
+    static let remindInterval: TimeInterval = 8 * 3_600
 
     /// The repository if it is a plausible "owner/name", otherwise nil.
     static var repositoryPath: String? { validated(repository) }
@@ -71,7 +77,7 @@ enum AppVersion {
 
 /// The newest release of a GitHub repository, from GitHub's public API. No account or key is
 /// needed; the limit is 60 requests an hour per network address, and the app asks once at
-/// launch and then every eight hours.
+/// launch and then every 40 minutes.
 enum GitHubReleases {
     enum Outcome: Equatable {
         case release(AppRelease)

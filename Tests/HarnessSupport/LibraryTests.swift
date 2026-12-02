@@ -442,34 +442,6 @@ import Foundation
           "TVmaze: the 2005 Doctor Who for Doctor.Who.2005, the first listed with no year, the British Office for .UK., none for a year that fits no show (\(picked))")
     check(TVmaze.searchURL("Doctor Who")?.absoluteString == "https://api.tvmaze.com/search/shows?q=Doctor%20Who", "TVmaze: shows are searched for, not picked one by one")
 
-    // OMDb: the year and country of an episode's show are held against its answer
-    let omdbSeries = Data(#"{"Title":"Doctor Who","Year":"1963–1989","Country":"United Kingdom","Type":"series","Response":"True"}"#.utf8)
-    let omdbOffice = Data(#"{"Title":"The Office","Year":"2005–2013","Country":"United States","Type":"series","Response":"True"}"#.utf8)
-    check(OMDbClient.parse(omdbSeries, wanted: who) == nil && OMDbClient.parse(omdbSeries, wanted: MediaTitle(title: "Doctor Who", season: 1, episode: 1)) != nil
-          && OMDbClient.parse(omdbOffice, wanted: theOffice) != nil && OMDbClient.parse(omdbOffice, wanted: MediaTitle.parse(fileName: "The.Office.UK.S01E01")) == nil,
-          "OMDb: a show from another year or country than the file names isn't taken")
-
-    // OMDb's own reasons, kept for Settings with the key they were about
-    check(OMDbClient.error(in: Data(#"{"Response":"False","Error":"Invalid API key!"}"#.utf8)) == "Invalid API key!"
-          && OMDbClient.error(in: Data(#"{"Title":"Heat","Response":"True"}"#.utf8)) == nil
-          && OMDbClient.isNotFound("Series or episode not found!") && !OMDbClient.isNotFound("Request limit reached!")
-          && OMDbClient.problem(status: 401, said: "Invalid API key!") == "OMDb didn't accept the key."
-          && OMDbClient.problem(status: 401, said: "Request limit reached!") == "The key's requests for today are used up."
-          && OMDbClient.problem(status: 503, said: nil) == "OMDb answered with error 503.", "OMDb: what went wrong is said plainly")
-    do {
-        let savedKey = Prefs.defaults.string(forKey: Prefs.omdbKey)
-        Prefs.defaults.set("harness-key-1", forKey: Prefs.omdbKey)
-        OMDbClient.noteProblem("OMDb didn't accept the key.")
-        let shown = OMDbClient.problem
-        Prefs.defaults.set("harness-key-2", forKey: Prefs.omdbKey)
-        let otherKey = OMDbClient.problem
-        Prefs.defaults.set("harness-key-1", forKey: Prefs.omdbKey)
-        OMDbClient.noteProblem(nil)
-        check(shown == "OMDb didn't accept the key." && otherKey == nil && OMDbClient.problem == nil,
-              "OMDb: the last problem is shown for the key it was about, not for a new key, and goes with the next answer")
-        if let savedKey { Prefs.defaults.set(savedKey, forKey: Prefs.omdbKey) } else { Prefs.defaults.removeObject(forKey: Prefs.omdbKey) }
-    }
-
     // A Wikidata running time too large for a number is left out rather than stopping the app
     let absurd = #"{"entities":{"Q1":{"claims":{"P2047":[{"mainsnak":{"datavalue":{"value":{"amount":"+99999999999999999999999","unit":"http://www.wikidata.org/entity/Q7727"}}}}]}}}}"#
     let sane = #"{"entities":{"Q1":{"claims":{"P2047":[{"mainsnak":{"datavalue":{"value":{"amount":"+7200","unit":"http://www.wikidata.org/entity/Q11574"}}}}]}}}}"#

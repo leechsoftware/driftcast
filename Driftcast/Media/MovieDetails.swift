@@ -22,7 +22,7 @@ struct MovieDetails: Codable, Hashable, Sendable {
     var synopsis: String?
     var posterURL: URL?
     var ratings: [Rating] = []
-    /// Where the details came from: "Apple", "TVmaze", "OMDb".
+    /// Where the details came from: "Wikipedia", "TVmaze".
     var source: String
     /// The title's page at the source.
     var link: URL?

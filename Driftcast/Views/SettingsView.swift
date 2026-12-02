@@ -20,10 +20,6 @@ private struct GeneralSettings: View {
     @AppStorage(Prefs.resumePlayback) private var resume = true
     @AppStorage(Prefs.autoUpdateCheck) private var autoUpdate = true
     @AppStorage(Prefs.onlineDetails) private var onlineDetails = true
-    @AppStorage(Prefs.omdbKey) private var omdbKey = ""
-    /// Changes when OMDb last refused the key or answered again, so the line under the key
-    /// is drawn again; what it says is read from `OMDbClient.problem`.
-    @AppStorage(OMDbClient.problemKey) private var omdbProblem = ""
     @AppStorage(Prefs.titleCard) private var titleCard = true
     @AppStorage(Prefs.watchedList) private var watchedList = true
     @ObservedObject private var updater = Updater.shared
@@ -35,24 +31,8 @@ private struct GeneralSettings: View {
             }
             Section {
                 Toggle("Look up posters and details online", isOn: $onlineDetails)
-                TextField("OMDb API key (optional)", text: $omdbKey)
-                    .textFieldStyle(.roundedBorder)
-                    .disabled(!onlineDetails)
-                // What OMDb last said was wrong with this key, where it used to fail unseen
-                // and the ratings just stayed missing.
-                if !omdbProblem.isEmpty, let problem = OMDbClient.problem {
-                    Label {
-                        Text(OMDbClient.problemDate.map { "\(problem) (\($0.formatted(date: .abbreviated, time: .shortened)))" } ?? problem)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } icon: {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
-                    }
-                    .font(.callout)
-                }
-                Link("Get a free OMDb key", destination: OMDbClient.keyPage)
-                // The paragraph that stood under this (where the details come from, what an
-                // OMDb key adds, where the card is placed) was taken out at the user's word,
-                // 2026-11-20; the description and the About window still say it.
+                // The optional key field for a ratings service and its link were taken out at
+                // the user's word, 2026-12-02; the paragraph that stood under this, 2026-11-20.
                 Toggle("Show poster when a movie starts", isOn: $titleCard)
             } header: {
                 Text("Film and show details")
@@ -81,9 +61,10 @@ private struct GeneralSettings: View {
         // The ffmpeg section (which copy is in use, Choose Folder…) and the paragraph under the
         // poster checkbox were taken out at the user's word, 2026-11-20. A folder chosen
         // before is still honored by `FFmpeg.tool`; only the way to pick one here is gone.
-        // Measured off screen once these were gone: 571 points of content with Updates, so
-        // the same room below it as the Video and Audio panes (about 55 points).
-        .frame(height: Updater.isAvailable ? 627 : 517)
+        // Measured off screen: 493 points of content with Updates (571 before the key field
+        // and its link were taken out, 2026-12-02), so the same room below it as the Video and
+        // Audio panes (about 55 points).
+        .frame(height: Updater.isAvailable ? 549 : 439)
     }
 
     private var updateWords: String {

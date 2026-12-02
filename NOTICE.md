@@ -142,14 +142,14 @@ three things, each of which can be avoided:
 
 - Posters, plot, people and ratings: the title and year read from a video's file name (never
   the file itself, its path or anything about you) are sent to Wikipedia and Wikidata (films)
-  and TVmaze (shows), and to OMDb when a key is set. Turn off "Look up posters and details
+  and TVmaze (shows). Turn off "Look up posters and details
   online" in Settings > General to stop this.
 - Subtitles, for a video with no captions in your subtitle language when you select or play
   it, and whenever you search: OpenSubtitles.com receives the film's name and a fingerprint of
   the file. Subtitles made for the file or its release are then downloaded by themselves
   unless "Automatically install subtitles" in Settings > Subtitles is off. Turn on "I don't
   care about subtitles" there to stop the looking.
-- The update check: GitHub is asked for the newest release at launch and every eight hours, and
+- The update check: GitHub is asked for the newest release at launch and every 40 minutes, and
   the new version is downloaded from it when you choose Update Now. Turn off "Check for updates
   automatically" in Settings > General to stop this.
 
@@ -163,6 +163,5 @@ article) and Wikidata (<https://www.wikidata.org>, CC0). The opening paragraphs 
 show or an episode are also Wikipedia's when it has an article about exactly that title,
 linked the same way. Film posters shown from Wikipedia remain the property of their studios
 and are displayed, as Wikipedia displays them, to identify the film. Show details come from
-TVmaze (<https://www.tvmaze.com>). Ratings come optionally from OMDb
-(<https://www.omdbapi.com>), whose data derives from IMDb and the other sources named with
-each rating. Driftcast is not affiliated with any of them, and their data remains theirs.
+TVmaze (<https://www.tvmaze.com>). Film ratings are the IMDb, Rotten Tomatoes and Metacritic
+scores Wikidata records. Driftcast is not affiliated with any of them, and their data remains theirs.

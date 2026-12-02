@@ -18,14 +18,13 @@ code is public, you can check every statement below yourself.
 
 ## What leaves your Mac, and when
 
-Driftcast contacts four kinds of online service. Each one receives only what is listed here.
+Driftcast contacts three kinds of online service. Each one receives only what is listed here.
 
 | Service | What it receives | When | How to stop it |
 |---|---|---|---|
 | Wikipedia and Wikidata (films), TVmaze (shows) | The title read from the file's name, with the year, or the season and episode for a show | When a video is added to a playlist | Turn off "Look up posters and details online" in Settings > General |
-| OMDb | The same title details, and the key you entered | Only if you enter an OMDb key | Remove the key |
 | OpenSubtitles.com | The film or show name, season and episode, the languages you want, a fingerprint computed from the file, and Driftcast's own API key (the same in every copy, so it doesn't identify you) | When you search for subtitles. Since version 1.1.4, also by itself when you select or play a video that has no captions in your subtitle language, to see whether OpenSubtitles has any. Since 1.1.6, subtitles found that way that were made for the file or its release are then downloaded by themselves, unless "Automatically install subtitles" is off; others wait until you say so. | Turn on "I don't care about subtitles" in Settings > Subtitles, which stops the looking by itself, and don't search. Turning off "Automatically install subtitles" keeps anything from being downloaded by itself |
-| GitHub | A request for the newest release of Driftcast | At launch and every eight hours | Turn off "Check for updates automatically" in Settings > General |
+| GitHub | A request for the newest release of Driftcast | At launch and every 40 minutes | Turn off "Check for updates automatically" in Settings > General |
 
 - The file itself, its folder path and anything about you are never sent to these services.
 - The fingerprint sent to OpenSubtitles is a 64-bit number computed from the file's size and its

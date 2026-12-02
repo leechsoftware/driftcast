@@ -4,9 +4,8 @@ import Foundation
 /// Looks up posters, plot, director, cast and ratings for the videos in the library.
 ///
 /// Films come from Wikipedia (poster, plot) and Wikidata (director, writers, cast, genres,
-/// running time, IMDb link), shows and episodes from TVmaze; none needs an account or key.
-/// With an OMDb key (`OMDbClient`), OMDb is asked first, which adds IMDb, Rotten Tomatoes and
-/// Metacritic ratings. Everything is cached on disk, the services are asked no faster than
+/// running time, IMDb link, and the IMDb, Rotten Tomatoes and Metacritic ratings it holds),
+/// shows and episodes from TVmaze; none needs an account or key. Everything is cached on disk, the services are asked no faster than
 /// they allow, and nothing is looked up when "Look up posters and details online" is off.
 actor MetadataLookup {
     static let shared = MetadataLookup()
@@ -18,11 +17,6 @@ actor MetadataLookup {
         /// what it would have brought (an episode's name, a film's people). Asked again after
         /// `partialRetry`; kept for good, such a film never got its cast.
         var partial: Bool?
-        /// The OMDb key the lookup was made with (`OMDbClient.fingerprint`, "" for none), and
-        /// whether OMDb answered. Details found without OMDb's answer are asked for again once
-        /// a key is set or changed, or a day later with the same key.
-        var omdbKey: String?
-        var omdbAnswered: Bool?
         /// The shape of the details when they were found (`schema`); nil before there was one.
         var schema: Int?
     }
@@ -32,7 +26,9 @@ actor MetadataLookup {
     /// once more, so that "More details…", Wikipedia's words and the directors' links can be
     /// had for it. Once, whatever it then holds: a field asked for that stays empty (a film
     /// with no Wikidata entry has no directors' articles) must not bring it back every time.
-    private static let schema = 2
+    /// 3 (1.1.6 build 17): details from a ratings service that is no longer asked are
+    /// replaced, so the panel doesn't go on naming it as where they came from.
+    private static let schema = 3
 
     enum Fetched {
         case data(Data)
@@ -46,10 +42,9 @@ actor MetadataLookup {
         case failed
     }
 
-    /// What a lookup came to, and whether OMDb answered along the way.
+    /// What a lookup came to.
     private struct Lookup {
         var outcome: Outcome
-        var omdbAnswered = false
     }
 
     private var memory: [String: Entry] = [:]
@@ -71,7 +66,6 @@ actor MetadataLookup {
         "en.wikipedia.org": 0.35,
         "www.wikidata.org": 0.35,
         "api.tvmaze.com": 0.6,
-        "www.omdbapi.com": 0.3,
     ]
 
     private static let session: URLSession = {
@@ -160,15 +154,14 @@ actor MetadataLookup {
         let result = await task.value
         inFlight[key] = nil
         func made(_ details: MovieDetails?, partial: Bool) -> Entry {
-            Entry(details: details, fetched: Date(), partial: partial ? true : nil,
-                  omdbKey: OMDbClient.fingerprint(OMDbClient.activeKey), omdbAnswered: result.omdbAnswered, schema: Self.schema)
+            Entry(details: details, fetched: Date(), partial: partial ? true : nil, schema: Self.schema)
         }
         switch result.outcome {
         case .found(let d, let partial):
             store(made(d, partial: partial), for: key)
             return d
         case .none:
-            // Asked again by itself (a key was set, a part was missing): what was found before
+            // Asked again by itself (a part was missing, an older shape): what was found before
             // stays, and with nothing more to be had it isn't asked for again. Asked again by
             // the person, the answer stands.
             if !refresh, let earlier = cached?.details {
@@ -183,7 +176,7 @@ actor MetadataLookup {
     }
 
     /// Whether a cached answer is to be asked for again: nothing was found a while ago, a part
-    /// was missing an hour ago, or OMDb's answer is wanted (`wantsOMDb`).
+    /// was missing an hour ago, or it was found before the details held what they hold now.
     private func isStale(_ e: Entry) -> Bool {
         let age = Date().timeIntervalSince(e.fetched)
         // Found before the details held what they hold now: once more (`schema`). Asked by
@@ -191,18 +184,7 @@ actor MetadataLookup {
         // directors' articles, was asked for again every minute it was on show.
         if e.details != nil, (e.schema ?? 1) < Self.schema { return true }
         if e.details == nil, age >= Self.retryAfter { return true }
-        if e.partial == true, age >= Self.partialRetry { return true }
-        return Self.wantsOMDb(e, age: age)
-    }
-
-    /// An OMDb key is set, and the answer was had without OMDb's: with no key or another one
-    /// (entered in Settings since), or a day or more ago with this one while OMDb wasn't
-    /// answering (the key turned down, the day's requests used up). Without this, a key
-    /// entered later changed nothing for the videos already looked up.
-    private static func wantsOMDb(_ e: Entry, age: TimeInterval) -> Bool {
-        let key = OMDbClient.activeKey
-        guard !key.isEmpty, e.omdbAnswered != true else { return false }
-        return e.omdbKey != OMDbClient.fingerprint(key) || age >= 86_400
+        return e.partial == true && age >= Self.partialRetry
     }
 
     private func entry(for key: String) -> Entry? {
@@ -220,22 +202,14 @@ actor MetadataLookup {
     }
 
     private func lookup(_ t: MediaTitle) async -> Lookup {
-        if let pick = t.pick { return Lookup(outcome: await lookupPicked(t, pick: pick), omdbAnswered: pick.hasPrefix("imdb:")) }
-        var failed = false
-        var omdbAnswered = false
-        if !OMDbClient.activeKey.isEmpty {
-            switch await omdb(t) {
-            case .found(let d, let partial): return Lookup(outcome: .found(d, partial: partial), omdbAnswered: true)
-            case .failed: failed = true
-            case .none: omdbAnswered = true
-            }
-        }
-        return Lookup(outcome: await lookupWithoutKey(t, failed: failed), omdbAnswered: omdbAnswered)
+        // A title picked by its IMDb number in an older version is looked up by its name instead.
+        if let pick = t.pick, !pick.hasPrefix("imdb:") { return Lookup(outcome: await lookupPicked(t, pick: pick)) }
+        return Lookup(outcome: await lookupByName(t))
     }
 
-    /// Wikipedia, Wikidata and TVmaze, which need no key. `failed`: OMDb was asked and didn't answer.
-    private func lookupWithoutKey(_ t: MediaTitle, failed: Bool) async -> Outcome {
-        var failed = failed
+    /// Wikipedia, Wikidata and TVmaze, which need no key.
+    private func lookupByName(_ t: MediaTitle) async -> Outcome {
+        var failed = false
         if t.isEpisode {
             switch await tvmaze(t) {
             case .found(let d, let partial): return .found(d, partial: partial)
@@ -271,62 +245,6 @@ actor MetadataLookup {
     }
 
     // MARK: Services
-
-    private func omdb(_ t: MediaTitle) async -> Outcome {
-        let outcome = await omdb(t, exactOnly: false)
-        // A show whose name does end in a year ("Space 1999") is asked for as written too.
-        if case .none = outcome, let written = t.asWritten { return await omdb(written, exactOnly: true) }
-        return outcome
-    }
-
-    private func omdb(_ t: MediaTitle, exactOnly: Bool) async -> Outcome {
-        let key = OMDbClient.activeKey
-        if t.isEpisode {
-            // The year the file gives the show ("Doctor Who 2005") picks it among shows of one name.
-            guard let showURL = OMDbClient.url(title: t.title, year: t.year, type: "series", key: key) else { return .none }
-            let showData: Data
-            switch await omdbFetch(showURL) {
-            case .data(let data): showData = data
-            case .notFound: return .none
-            case .failed: return .failed
-            }
-            guard var show = OMDbClient.parse(showData, wanted: t, exactOnly: exactOnly) else { return .none }
-            var partial = false
-            if let episodeURL = OMDbClient.episodeURL(title: show.title, season: t.season ?? 1, episode: t.episode ?? 1, key: key) {
-                switch await omdbFetch(episodeURL) {
-                case .data(let episodeData): show = OMDbClient.parseEpisode(episodeData, into: show)
-                case .notFound: break
-                case .failed: partial = true
-                }
-            }
-            show.season = show.season ?? t.season
-            show.episode = show.episode ?? t.episode
-            return .found(show, partial: partial)
-        }
-        guard let url = OMDbClient.url(title: t.title, year: t.year, type: "movie", key: key) else { return .none }
-        switch await omdbFetch(url) {
-        case .data(let data):
-            if let d = OMDbClient.parse(data, wanted: t, exactOnly: exactOnly) { return .found(d, partial: false) }
-            return .none
-        case .notFound: return .none
-        case .failed: return .failed
-        }
-    }
-
-    /// An OMDb request. OMDb says in its answer what went wrong ("Invalid API key!", "Request
-    /// limit reached!"); that is kept for Settings to show (`OMDbClient.problem`), and cleared
-    /// by the next answer. "Not found" is an answer. A request that never got through says
-    /// nothing about the key and changes nothing.
-    private func omdbFetch(_ url: URL) async -> Fetched {
-        guard let (status, data) = await fetchResponse(url) else { return .failed }
-        let said = OMDbClient.error(in: data)
-        if (200...299).contains(status), said.map(OMDbClient.isNotFound) ?? true {
-            OMDbClient.noteProblem(nil)
-            return .data(data)
-        }
-        OMDbClient.noteProblem(OMDbClient.problem(status: status, said: said))
-        return .failed
-    }
 
     /// Wikipedia's article for the film (poster, plot), then its Wikidata entry (people,
     /// genres, running time, IMDb link). Four small requests, all cached afterwards. When one
@@ -564,27 +482,6 @@ actor MetadataLookup {
                 return .found(e, partial: partial || episodePartial)
             }
             return outcome
-        case "imdb":
-            let key = OMDbClient.activeKey
-            guard !key.isEmpty, let url = OMDbClient.idURL(id, key: key) else { return .none }
-            switch await omdbFetch(url) {
-            case .failed: return .failed
-            case .notFound: return .none
-            case .data(let data):
-                guard var d = OMDbClient.parse(data, wanted: MediaTitle(title: OMDbClient.title(in: data) ?? t.title)) else { return .none }
-                var partial = false
-                if d.showTitle != nil, let episode = t.episode,
-                   let episodeURL = OMDbClient.episodeURL(title: d.title, season: t.season ?? 1, episode: episode, key: key) {
-                    switch await omdbFetch(episodeURL) {
-                    case .data(let episodeData): d = OMDbClient.parseEpisode(episodeData, into: d)
-                    case .notFound: break
-                    case .failed: partial = true
-                    }
-                    d.season = d.season ?? t.season
-                    d.episode = d.episode ?? t.episode
-                }
-                return .found(d, partial: partial)
-            }
         default:
             return .none
         }
@@ -1183,179 +1080,5 @@ enum TVmaze {
         let entities = ["&amp;": "&", "&quot;": "\"", "&#39;": "'", "&apos;": "'", "&lt;": "<", "&gt;": ">", "&nbsp;": " ", "&hellip;": "…", "&mdash;": "—", "&ndash;": "–"]
         for (k, v) in entities { s = s.replacingOccurrences(of: k, with: v) }
         return s.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-}
-
-/// OMDb (omdbapi.com): IMDb, Rotten Tomatoes and Metacritic ratings, writers and cast. Needs a
-/// free key; the app can ship one in `builtInKey`, and a person can enter their own in Settings.
-enum OMDbClient {
-    /// Driftcast's own key, shipped with the app. Empty until one is registered.
-    static let builtInKey = ""
-    static let keyPage = URL(string: "https://www.omdbapi.com/apikey.aspx")!
-
-    static var activeKey: String {
-        let own = Prefs.string(Prefs.omdbKey).trimmingCharacters(in: .whitespacesAndNewlines)
-        return own.isEmpty ? builtInKey : own
-    }
-
-    /// A short fingerprint of a key, to tell keys apart without keeping them twice. "" for none.
-    static func fingerprint(_ key: String) -> String {
-        key.isEmpty ? "" : String(SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined().prefix(12))
-    }
-
-    // MARK: What went wrong
-
-    /// The UserDefaults key under which the last thing OMDb said went wrong is kept. It
-    /// changes whenever that does, so a view can watch it with @AppStorage and then read `problem`.
-    static let problemKey = "omdbProblem"
-    private static let problemForKey = "omdbProblemKey"
-    private static let problemDateKey = "omdbProblemDate"
-
-    /// What went wrong the last time OMDb was asked with the key now in Settings: "OMDb
-    /// didn't accept the key.", "The key's requests for today are used up." Nil when OMDb last
-    /// answered, or hasn't been asked with this key. For Settings, under the key.
-    static var problem: String? {
-        let key = activeKey
-        guard !key.isEmpty, let text = Prefs.defaults.string(forKey: problemKey), !text.isEmpty,
-              Prefs.defaults.string(forKey: problemForKey) == fingerprint(key) else { return nil }
-        return text
-    }
-
-    /// When `problem` was last seen.
-    static var problemDate: Date? {
-        problem == nil ? nil : Prefs.defaults.object(forKey: problemDateKey) as? Date
-    }
-
-    static func noteProblem(_ text: String?) {
-        let defaults = Prefs.defaults
-        guard let text else {
-            if defaults.object(forKey: problemKey) != nil {
-                defaults.removeObject(forKey: problemKey)
-                defaults.removeObject(forKey: problemForKey)
-                defaults.removeObject(forKey: problemDateKey)
-            }
-            return
-        }
-        defaults.set(fingerprint(activeKey), forKey: problemForKey)
-        defaults.set(Date(), forKey: problemDateKey)
-        defaults.set(text, forKey: problemKey)
-    }
-
-    /// The "Error" of an answer with "Response": "False".
-    static func error(in data: Data) -> String? {
-        guard let r = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              (r["Response"] as? String) == "False" else { return nil }
-        return (r["Error"] as? String) ?? "No reason given."
-    }
-
-    /// "Movie not found!", "Series or episode not found!": an answer, not a failure.
-    static func isNotFound(_ error: String) -> Bool {
-        error.range(of: "not found", options: .caseInsensitive) != nil
-    }
-
-    /// What a failed answer means, said plainly.
-    static func problem(status: Int, said: String?) -> String {
-        guard let said else { return "OMDb answered with error \(status)." }
-        if said.range(of: "invalid api key", options: .caseInsensitive) != nil { return "OMDb didn't accept the key." }
-        if said.range(of: "limit", options: .caseInsensitive) != nil { return "The key's requests for today are used up." }
-        return "OMDb said: \(said)"
-    }
-
-    static func url(title: String, year: Int?, type: String?, key: String) -> URL? {
-        var items = [URLQueryItem(name: "apikey", value: key), URLQueryItem(name: "t", value: title), URLQueryItem(name: "plot", value: "full")]
-        if let year { items.append(URLQueryItem(name: "y", value: "\(year)")) }
-        if let type { items.append(URLQueryItem(name: "type", value: type)) }
-        var components = URLComponents(string: "https://www.omdbapi.com/")
-        components?.queryItems = items
-        return components?.url
-    }
-
-    /// One title by its IMDb number, as a pick names it (`MediaTitle.pick`).
-    static func idURL(_ imdbID: String, key: String) -> URL? {
-        var components = URLComponents(string: "https://www.omdbapi.com/")
-        components?.queryItems = [URLQueryItem(name: "apikey", value: key), URLQueryItem(name: "i", value: imdbID),
-                                  URLQueryItem(name: "plot", value: "full")]
-        return components?.url
-    }
-
-    /// The title an answer gives, so a pick is parsed as the very title it is.
-    static func title(in data: Data) -> String? {
-        clean(((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["Title"])
-    }
-
-    static func episodeURL(title: String, season: Int, episode: Int, key: String) -> URL? {
-        var components = URLComponents(string: "https://www.omdbapi.com/")
-        components?.queryItems = [
-            URLQueryItem(name: "apikey", value: key), URLQueryItem(name: "t", value: title),
-            URLQueryItem(name: "Season", value: "\(season)"), URLQueryItem(name: "Episode", value: "\(episode)"),
-            URLQueryItem(name: "plot", value: "full"),
-        ]
-        return components?.url
-    }
-
-    /// OMDb writes "N/A" for anything it doesn't know.
-    private static func clean(_ value: Any?) -> String? {
-        guard let s = value as? String, !s.isEmpty, s != "N/A" else { return nil }
-        return s
-    }
-
-    private static func list(_ value: Any?) -> [String] {
-        clean(value).map(People.split) ?? []
-    }
-
-    /// How OMDb names the countries `MediaTitle.country` reads from file names.
-    private static let countryNames = ["US": ["United States", "USA"], "UK": ["United Kingdom", "UK"], "AU": ["Australia"]]
-
-    /// The answer as details, when it is the title wanted. A show's year counts only when the
-    /// file gave one ("Doctor Who 2005"), and so does its country ("The Office UK"). With
-    /// `exactOnly`, only the very name.
-    static func parse(_ data: Data, wanted: MediaTitle, exactOnly: Bool = false) -> MovieDetails? {
-        guard let r = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              (r["Response"] as? String) == "True", let title = clean(r["Title"]) else { return nil }
-        let year = clean(r["Year"]).flatMap { Int($0.prefix(4)) }
-        let score = TitleMatch.score(candidate: title, year: year, wanted: wanted)
-        guard score >= (exactOnly ? 3 : 1) else { return nil }
-        if let names = wanted.country.flatMap({ countryNames[$0] }), let made = clean(r["Country"]),
-           !names.contains(where: { made.contains($0) }) { return nil }
-        var d = MovieDetails(title: title, source: "OMDb")
-        d.year = year
-        d.certificate = clean(r["Rated"]).flatMap { ["Not Rated", "Unrated"].contains($0) ? nil : $0 }
-        d.runtimeMinutes = clean(r["Runtime"]).flatMap { Int($0.replacingOccurrences(of: " min", with: "")) }
-        d.genres = list(r["Genre"])
-        d.directors = list(r["Director"])
-        d.writers = list(r["Writer"]).map { $0.replacingOccurrences(of: #"\s*\([^)]*\)"#, with: "", options: .regularExpression) }
-        d.cast = list(r["Actors"])
-        d.synopsis = clean(r["Plot"])
-        d.posterURL = clean(r["Poster"]).flatMap(URL.init)
-        d.ratings = (r["Ratings"] as? [[String: Any]])?.compactMap { entry in
-            guard let source = entry["Source"] as? String, let value = entry["Value"] as? String else { return nil }
-            return MovieDetails.Rating(source: source == "Internet Movie Database" ? "IMDb" : source, value: value)
-        } ?? []
-        if let id = clean(r["imdbID"]) { d.link = URL(string: "https://www.imdb.com/title/\(id)/") }
-        d.imdbID = clean(r["imdbID"]) ?? ""
-        if (r["Type"] as? String) == "series" { d.showTitle = title }
-        return d
-    }
-
-    static func parseEpisode(_ data: Data, into show: MovieDetails) -> MovieDetails {
-        var d = show
-        guard let r = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-              (r["Response"] as? String) == "True" else { return d }
-        d.episodeTitle = clean(r["Title"])
-        d.episodeSynopsis = clean(r["Plot"])
-        d.airDate = clean(r["Released"])
-        d.season = clean(r["Season"]).flatMap { Int($0) }
-        d.episode = clean(r["Episode"]).flatMap { Int($0) }
-        if let rating = clean(r["imdbRating"]) { d.ratings.append(MovieDetails.Rating(source: "IMDb (episode)", value: "\(rating)/10")) }
-        if let id = clean(r["imdbID"]) { d.episodeLink = URL(string: "https://www.imdb.com/title/\(id)/") }
-        if d.posterURL == nil { d.posterURL = clean(r["Poster"]).flatMap(URL.init) }
-        return d
-    }
-}
-
-enum People {
-    /// "Michael Mann, Jon Voight" -> ["Michael Mann", "Jon Voight"].
-    static func split(_ s: String) -> [String] {
-        s.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 }

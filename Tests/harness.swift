@@ -1112,21 +1112,14 @@ let tvmazeEpisode = """
 let episode = TVmaze.parseEpisode(Data(tvmazeEpisode.utf8), into: show!.0)
 check(episode.season == 3 && episode.episode == 11 && episode.episodeTitle == "Pine Barrens" && episode.airDate == "2001-05-06" && episode.isEpisode
       && episode.episodeLabel == "Season 3, Episode 11" && episode.episodeImageURL?.absoluteString == "https://m/ep.jpg", "TVmaze episode merged into the show")
-let omdbJSON = """
-{"Title":"Heat","Year":"1995","Rated":"R","Released":"15 Dec 1995","Runtime":"170 min","Genre":"Action, Crime, Drama","Director":"Michael Mann","Writer":"Michael Mann (screenplay)",
- "Actors":"Al Pacino, Robert De Niro, Val Kilmer","Plot":"A group of high-end professional thieves...","Poster":"https://m.media-amazon.com/images/heat.jpg",
- "Ratings":[{"Source":"Internet Movie Database","Value":"8.3/10"},{"Source":"Rotten Tomatoes","Value":"88%"},{"Source":"Metacritic","Value":"76/100"}],
- "imdbRating":"8.3","imdbID":"tt0113277","Type":"movie","Response":"True"}
-"""
-let omdb = OMDbClient.parse(Data(omdbJSON.utf8), wanted: heat)
-check(omdb?.ratings.map(\.source) == ["IMDb", "Rotten Tomatoes", "Metacritic"] && omdb?.cast.count == 3 && omdb?.writers == ["Michael Mann"]
-      && omdb?.runtimeMinutes == 170 && omdb?.link?.absoluteString == "https://www.imdb.com/title/tt0113277/" && omdb?.ratings.first?.value == "8.3/10",
-      "OMDb parsed with three ratings: \(omdb?.ratings.map(\.value) ?? [])")
-check(OMDbClient.parse(Data("{\"Response\":\"False\",\"Error\":\"Movie not found!\"}".utf8), wanted: heat) == nil, "OMDb 'not found' gives nothing")
 
 // The year on a playlist row: a film's own; for an episode the year it was first shown, not
 // the year the show began. No review score there.
-check(omdb?.listYear == 1995, "a film's row shows its year (\(omdb?.listYear.map(String.init) ?? "nil"))")
+do {
+    var film = MovieDetails(title: "Heat", source: "Wikipedia")
+    film.year = 1995
+    check(film.listYear == 1995, "a film's row shows its year (\(film.listYear.map(String.init) ?? "nil"))")
+}
 check(episode.year != 2001 && episode.listYear == 2001, "an episode's row shows the year it aired, not the show's (\(episode.year.map(String.init) ?? "nil") -> \(episode.listYear.map(String.init) ?? "nil"))")
 do {
     var undated = episode

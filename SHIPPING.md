@@ -31,7 +31,7 @@ allowed on the Mac App Store; an App Store build needs an LGPL-only build such a
 
 ## 2. Updates (GitHub releases)
 
-The app looks at the newest release of its GitHub repository at launch and every eight hours
+The app looks at the newest release of its GitHub repository at launch and every 40 minutes
 while running (`Updater`, `GitHubReleases` in `Model/AppUpdate.swift`). When the release's tag
 is a higher version than the app's own, a dialog offers Update Now, Remind Me Later and
 Skip This Version. Update Now downloads the release's `.zip`, checks that the app inside is

@@ -9,7 +9,7 @@ your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so nearly any file plays on nearly
 any device without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.6 (build 16), released 2 December 2026. It is
+This document describes version 1.1.6 (build 17), released 2 December 2026. It is
 written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
 version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)" or "since
@@ -198,9 +198,6 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   the IMDb, Rotten Tomatoes and Metacritic scores where Wikidata records them);
   **shows and episodes** from TVmaze (poster, rating, network, genres, synopses, episode names
   and stills). None of them needs an account.
-- A free **OMDb key** (Settings > General) adds IMDb, Rotten Tomatoes and Metacritic ratings
-  for films Wikidata hasn't scored and for episodes, plus writers and cast, and is used first
-  when present. The app can also ship with a built-in key.
 - **Clean names everywhere:** a video is shown by what it is, not its release name:
   "The.Sopranos.S04E07.1080p.BluRay.x265-RARBG" reads "The Sopranos S4 E7" and
   "Heat.1995.1080p.BluRay.x264-GRP" reads "Heat (1995)", without the dots, quality, encoding,
@@ -261,13 +258,13 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   that season of that show ("7th episode of the 4th season of The Sopranos"). Articles
   found are kept on disk.
 - The description of a show and of an episode is the opening paragraph of that exact
-  Wikipedia article, when there is one, in place of TVmaze's (or OMDb's) words, which stay
+  Wikipedia article, when there is one, in place of TVmaze's words, which stay
   when there is none (since 1.1.5 build 15). A film's already comes from Wikipedia.
 - The directors' names are blue underlined links to their Wikipedia articles, as Wikidata
   links each director (asked for in the same request as their names); a name with no
-  article stays plain. Details from TVmaze and OMDb name no articles. Its tooltip names
+  article stays plain. Details from TVmaze name no articles. Its tooltip names
   the site and where the details came from. Until 1.1.5 build 15 the line read "Details
-  from TVmaze" (or Wikipedia and Wikidata, OMDb) with a gray "Open page" ("IMDb page") and
+  from TVmaze" (or Wikipedia and Wikidata) with a gray "Open page" ("IMDb page") and
   Refresh.
 - The film's or show's name at the top of the panel is 20 points, semibold (17 until 1.1.5
   build 15), on one line: a long name is drawn smaller until it fits, down to half size.
@@ -600,7 +597,7 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   was a switch here); keep a list of
   the videos you watch, with Show in Finder (new in 1.1.1; since 1.1.2 the button is
   Export…); look up posters
-  and details online, OMDb API key, show poster when a movie starts (the title card, three seconds);
+  and details online, show poster when a movie starts (the title card, three seconds);
   check for updates automatically, last check, Check Now. Until 1.1.3 it also chose which
   ffmpeg to use (the built-in copy, or a folder of your own); a folder chosen then is still
   used. Since 1.1.3 the Settings panes carry no explanatory paragraphs under the poster
@@ -618,7 +615,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   same position a second later.
 
 ### Updates, about, license
-- Checks the project's GitHub releases at launch and every eight hours (switchable) and offers
+- Checks the project's GitHub releases at launch and every 40 minutes (switchable; every eight
+  hours until 1.1.6 build 17) and offers
   a new version in a dialog ("Update version X available"): Update Now (downloads it, checks it is signed by Leech Software, closes and reopens as the new version), Remind Me Later, Skip This Version.
 - About window with the version, "by Leech Software" linking to leechsoftware.com, how it
   works, what it plays, what you need, tips, the freeware statement, copyright, trademarks, and
@@ -950,7 +948,7 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 Network: TCP 48100 inbound from the device (any port if 48100 is busy), TCP 8009 outbound to a
 Chromecast, Bonjour (mDNS) for discovery, outbound HTTPS to en.wikipedia.org, www.wikidata.org and api.tvmaze.com (film and show
 details, switchable),
-www.omdbapi.com (only with a key), api.github.com and github.com (update check and download) and
+api.github.com and github.com (update check and download) and
 api.opensubtitles.com (for a video with no captions in your language, and when you search). macOS 15 and later ask once for
 local-network permission.
 

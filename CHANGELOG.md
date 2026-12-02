@@ -16,6 +16,7 @@ earlier versions are on the [releases page](https://github.com/leechsoftware/dri
 
 - **The subtitle menu** no longer shows "(Same Release)" after a found match.
 - **"Search OpenSubtitles when the video has none"** was removed, so videos no longer pause at the start to search.
+- **The OMDb key field is gone** from Settings; film ratings come from Wikidata.
 - **The privacy notes, README and descriptions** match all of this.
 
 ## 1.1.5 (26 November 2026)
