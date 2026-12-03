@@ -49,7 +49,11 @@ enum Prefs {
     static let watchedList = "keepWatchedList"
 
     static func register() {
-        let systemLanguage = Locale.current.language.languageCode?.identifier ?? "en"
+        // The language macOS runs in, for the caption and audio defaults. Not Locale.current: the
+        // app is in English only, so that reports "en" on a French or German Mac (checked
+        // 2026-12-02 with an English-only bundle run as fr-FR, de-DE, pt-BR and zh-Hans-CN).
+        let systemLanguage = Locale.preferredLanguages.first
+            .flatMap { Locale.Language(identifier: $0).languageCode?.identifier } ?? "en"
         // Before the registered defaults exist, object(forKey:) tells a stored value from none.
         if UserDefaults.standard.object(forKey: subtitleAuto) == nil, UserDefaults.standard.bool(forKey: autoSubtitles) {
             UserDefaults.standard.set(SubtitleAuto.foreign.rawValue, forKey: subtitleAuto)
@@ -66,7 +70,9 @@ enum Prefs {
             audioLanguage: systemLanguage,
             subtitleLanguage: systemLanguage,
             autoSubtitles: false,
-            subtitleAuto: SubtitleAuto.never.rawValue,
+            // "Turn them on when the audio is in another language" is on by default (the user's
+            // word, 2026-12-02); it was off. A stored choice, including "Always", still wins.
+            subtitleAuto: SubtitleAuto.foreign.rawValue,
             autoSearchSubtitles: false,
             autoInstallSubtitles: true,
             hideSubtitleNotices: false,

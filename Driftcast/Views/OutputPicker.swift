@@ -497,11 +497,13 @@ private struct CastingTime: View {
     }
 }
 
-/// The video window's footer: "Closed Captions: English, Spanish" (or, when there are none,
-/// "CC" crossed out in red, with the found-online pill beside it) and the same menu as the
-/// playback bar's subtitle button, then the cast button. With "I don't care about subtitles"
-/// on, the cast button alone. Full screen shows the picture alone, since AVPlayerView takes
-/// only itself full screen.
+/// The video window's footer: the CC mark with the same menu as the playback bar's subtitle
+/// button just right of it ("Off" or the language that is on; the user's placing, 2026-12-02,
+/// it was at the right, by the cast button), the CC mark crossed out in red with the
+/// found-online pill when there is nothing in your language, and the cast button at the right.
+/// "Closed Captions: English, Spanish" is the mark's tooltip (it was written after the menu
+/// until 2026-12-02). With "I don't care about subtitles" on, the cast button alone. Full
+/// screen shows the picture alone, since AVPlayerView takes only itself full screen.
 struct CaptionsFooter: View {
     @EnvironmentObject private var player: PlaybackController
     @AppStorage(Prefs.subtitleLanguage) private var language = ""
@@ -519,13 +521,15 @@ struct CaptionsFooter: View {
                     NoCCIcon(size: 26)
                         .help(notice)
                         .accessibilityLabel(notice)
+                    subtitleMenu
                 } else {
+                    // No words after the menu (the user's requests, 2026-12-02): beside "Off",
+                    // "Closed Captions: English" read as if English were on, and beside "English"
+                    // it said the language twice. The icon's tooltip still says what the video has.
                     CaptionsIcon(missing: false, filled: player.subtitle != nil, size: 18)
-                    Text(notice)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)   // a quiet note under the picture, not a heading
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                        .help(notice)
+                        .accessibilityLabel(notice)
+                    subtitleMenu
                 }
                 if missing, let item = player.nowPlaying {
                     FoundSubtitlesBadge(item: item, language: language, inPlayer: true,
@@ -533,23 +537,25 @@ struct CaptionsFooter: View {
                 }
             }
             Spacer(minLength: 12)
-            if !hideNotices {
-                Menu {
-                    SubtitleMenuItems()
-                } label: {
-                    // "English (forced)" for a signs-only track, so it doesn't contradict "No English captions".
-                    Text(player.subtitle.map { ($0.isForced ? "\(Lang.name($0.language) ?? "On") (forced)" : Lang.name($0.language)) ?? "On" } ?? "Off")
-                }
-                .controlSize(.small)
-                .fixedSize()
-                .help("Closed captions")
-            }
             // The window's lower right corner (the user's placing, 2026-11-22).
             CastButton()
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
         .background(.bar)
+    }
+
+    /// "Off", or the language that is on, opening the subtitle menu.
+    private var subtitleMenu: some View {
+        Menu {
+            SubtitleMenuItems()
+        } label: {
+            // "English (forced)" for a signs-only track, so it doesn't contradict "No English captions".
+            Text(player.subtitle.map { ($0.isForced ? "\(Lang.name($0.language) ?? "On") (forced)" : Lang.name($0.language)) ?? "On" } ?? "Off")
+        }
+        .controlSize(.small)
+        .fixedSize()
+        .help("Closed captions")
     }
 
     private var notice: String {

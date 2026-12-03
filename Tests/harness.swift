@@ -94,6 +94,23 @@ do {
           "added subtitles: nothing comes on by itself with \"I don't care about subtitles\"")
 }
 for key in [Prefs.subtitleLanguage, Prefs.subtitleAuto, Prefs.autoSearchSubtitles, Prefs.hideSubtitleNotices] { Prefs.defaults.removeObject(forKey: key) }
+// Defaults (the user's word, 2026-12-02): "Turn them on when the audio is in another language" is
+// on, and the caption and audio languages are the one macOS runs in. Locale.current would say "en"
+// on a French Mac, because the app is in English only.
+let macLanguage = Locale.preferredLanguages.first.flatMap { Locale.Language(identifier: $0).languageCode?.identifier } ?? "en"
+check(SubtitleAuto.current == .foreign, "\"when the audio is in another language\" is on by default")
+check(Prefs.string(Prefs.subtitleLanguage) == macLanguage && Prefs.string(Prefs.audioLanguage) == macLanguage,
+      "caption and audio languages default to the Mac's language (\(macLanguage))")
+// Under that rule, audio the file names no language for (no tag, "und") counts as the viewer's own.
+Prefs.defaults.set("en", forKey: Prefs.subtitleLanguage)
+func ruleAudio(_ language: String?) -> MediaInfo.Audio {
+    MediaInfo.Audio(index: 1, codec: "aac", profile: nil, channels: 2, language: language, title: nil, isDefault: true)
+}
+check(!PlaybackController.subtitlesWanted(audio: ruleAudio(nil)) && !PlaybackController.subtitlesWanted(audio: ruleAudio("und"))
+      && !PlaybackController.subtitlesWanted(audio: nil), "another language: untagged audio leaves subtitles off")
+check(PlaybackController.subtitlesWanted(audio: ruleAudio("fre")) && !PlaybackController.subtitlesWanted(audio: ruleAudio("eng")),
+      "another language: French audio turns English subtitles on, English audio doesn't")
+Prefs.defaults.removeObject(forKey: Prefs.subtitleLanguage)
 // "Automatically install subtitles" is on until it is turned off (the user's request, 2026-12-01).
 check(Prefs.bool(Prefs.autoInstallSubtitles), "Settings: subtitles found online that match are installed by themselves unless turned off")
 

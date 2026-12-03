@@ -9,7 +9,7 @@ your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so nearly any file plays on nearly
 any device without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.6 (build 17), released 2 December 2026. It is
+This document describes version 1.1.6 (build 18), released 2 December 2026. It is
 written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
 version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)" or "since
@@ -310,10 +310,12 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   without converting the video. This can be turned off, in which case they are drawn into the
   picture during conversion.
 - Other picture subtitles (DVB, XSUB) are drawn into the picture.
-- **Nothing comes on by itself** unless asked: Settings > Subtitles has "Always turn on closed
-  captions" and "Turn them on when the audio is in another language", in the caption language
-  you choose. When one is ticked, a full track in that language is used, else a forced one
-  (signs and foreign lines) in it. Until 1.1.6, "Search OpenSubtitles when the video
+- **Subtitles come on when the audio is in another language**, unless that is turned off:
+  Settings > Subtitles has "Always turn on closed captions" and "Turn them on when the audio is
+  in another language" (on by default), in the caption language you choose (the language macOS
+  runs in, until changed). Audio the file names no language for counts as yours, so an untagged
+  English film starts without subtitles. When one is ticked, a full track in that language is
+  used, else a forced one (signs and foreign lines) in it. Until 1.1.6, "Search OpenSubtitles when the video
   has none in this language" made a video that lacked them wait a few seconds as it started
   while OpenSubtitles was asked and the best match downloaded; the switch, the search and the
   paragraph under the section were taken out at the user's word (2026-12-01), since the
@@ -338,8 +340,12 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   video also counts as finished. Past it the line gives what is left of the file: "1m, 40s
   to the end". An hour or more reads "1h, 23m, 18s left". Until the video's length is
   known only the time is shown.
-- **Video window footer:** a thin bar under the picture reads "Closed Captions: English,
-  Spanish" with the same menu as the playback bar. With nothing in your language it said
+- **Video window footer:** a thin bar under the picture has the CC mark and, just right of it,
+  the same menu as the playback bar, reading "Off" or the language that is on (moved there
+  from beside the cast button on 2 December 2026). Until that day "Closed Captions: English,
+  Spanish" was written after it; now those words are the mark's tooltip, since beside "Off"
+  they read as if English were on and beside "English" they said it twice. With
+  nothing in your language it said
   "No closed captions" ("in this video" followed it until 1.1.3); since 1.1.5 build 15 a
   "CC" mark crossed out with a red circle and slash stands there instead, the words in its
   tooltip.
@@ -390,11 +396,13 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   "Exact match found" (with a gold star on each side) or "MATCH Found online" (a same-release match; "Same release found" until 2026-12-01) in green, "Close match found" in blue. Only
   those likely to fit are offered: subtitles for the same title only (another source, or a
   name that says nothing) get no pill, bubble or card, and stay in Find Subtitles Online.
-  In the video window's bar the pill says what was found and what a click does: "Found
-  English subtitles, add now" (in your subtitle language; with a "!" until 2026-12-02). For an exact match (with the
-  stars) or, since 2026-12-01, a same-release one, the click adds it at once ("Adding
-  English subtitles…"; a failure is explained in a small popover); for a close (blue) match
-  it opens the bubble, which says how near it is.
+  In the video window's bar the pill says what was found, in your subtitle language. For an
+  exact match (with the stars) or a same-release one it reads "Found English subtitles", with
+  a green "Add now" button beside it that adds them at once ("Adding English subtitles…"; a
+  failure is explained in a small popover). Until 2 December 2026 the pill itself read
+  "Found English subtitles, add now" (with a "!" before that) and its click added them. A
+  close (blue) match reads "Found English subtitles, not exact but should work". Clicking
+  the pill opens the bubble, which says how near the match is.
   A bubble opens from the pill once per video, tagged EXACT MATCH, SAME RELEASE or CLOSE MATCH: for a subtitle made from this very file, "Found subtitles for
   this movie (or show). Would you like to add them?"; otherwise it says how near the subtitle
   is to the file. Add Them downloads and adds it (on at once while the video plays), Not Now
@@ -604,11 +612,12 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   switch, "I don't care about subtitles" or the picture-subtitle settings.
 - **Video:** convert on the GPU (VideoToolbox); conversion quality; maximum resolution; always convert; HEVC
   on Chromecast (automatic by model, always, never).
-- **Audio:** preferred audio language; surround conversion for Apple devices (Dolby Digital
+- **Audio:** preferred audio language (the Mac's language until changed); surround conversion for Apple devices (Dolby Digital
   Plus 5.1, lossless FLAC, stereo AAC); Chromecast stereo codec (AAC or Opus); pass through
   Dolby surround to Chromecast.
 - **Subtitles:** always turn on closed captions; turn them on when the audio is in another
-  language; caption language; automatically install subtitles (on unless turned off);
+  language (on unless turned off); caption language (the Mac's language until changed);
+  automatically install subtitles (on unless turned off);
   convert picture subtitles to text; subtitle size; "I don't care
   about subtitles".
 - Changing a conversion setting while a video plays re-plans and restarts the stream at the
@@ -662,8 +671,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 
 2. **Tracks are chosen.** The audio track is the first one in your preferred language (default
    track first), else the file's default track. The subtitle is none, unless "Always turn on
-   closed captions" is set (or "when the audio is in another language" and the audio isn't in
-   your language): then a full subtitle in your language (text before
+   closed captions" is set (or "when the audio is in another language", the default, and the
+   audio is tagged with a language other than yours): then a full subtitle in your language (text before
    picture). Subtitle files next to the video and ones you attached are included.
 
 3. **A plan is made** (`StreamPlanner`) for the output device's profile:

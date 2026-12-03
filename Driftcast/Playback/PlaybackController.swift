@@ -1079,13 +1079,17 @@ final class PlaybackController: ObservableObject {
     }
 
     /// Whether Settings want subtitles on for this audio track: always, or only when the audio
-    /// isn't in the preferred subtitle language.
+    /// isn't in the preferred subtitle language. Audio whose language the file doesn't say (no
+    /// tag, or "und") counts as not another language: many MP4s and AVIs leave it out, and with
+    /// this rule the default (2026-12-02) English films would otherwise start with subtitles.
     nonisolated static func subtitlesWanted(audio: MediaInfo.Audio?) -> Bool {
         let pref = Prefs.string(Prefs.subtitleLanguage)
         guard !pref.isEmpty else { return false }
         switch SubtitleAuto.current {
         case .never: return false
-        case .foreign: return !Lang.matches(audio?.language, pref)
+        case .foreign:
+            guard let spoken = Lang.normalize(audio?.language) else { return false }
+            return !Lang.matches(spoken, pref)
         case .always: return true
         }
     }

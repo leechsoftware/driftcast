@@ -41,8 +41,8 @@ private struct GeneralSettings: View {
             Section {
                 Toggle("Keep a list of the videos you watch", isOn: $watchedList)
                 Button("Export…") { WatchedList.exportCSV() }
-            } footer: {
-                Text("Each video you play is added to a list kept inside Driftcast's own data, not in your folders. Export, here or in the File menu, saves it as a spreadsheet wherever you choose.")
+                // The paragraph under these (where the list is kept, what Export saves) was
+                // taken out at the user's word, 2026-12-02.
             }
             if Updater.isAvailable {
                 Section("Updates") {
@@ -61,10 +61,10 @@ private struct GeneralSettings: View {
         // The ffmpeg section (which copy is in use, Choose Folder…) and the paragraph under the
         // poster checkbox were taken out at the user's word, 2026-11-20. A folder chosen
         // before is still honored by `FFmpeg.tool`; only the way to pick one here is gone.
-        // Measured off screen: 493 points of content with Updates (571 before the key field
-        // and its link were taken out, 2026-12-02), so the same room below it as the Video and
-        // Audio panes (about 55 points).
-        .frame(height: Updater.isAvailable ? 549 : 439)
+        // Measured off screen: 441 points of content with Updates (493 before the watched list's
+        // paragraph was taken out, 2026-12-02; 571 before the key field and its link were), so
+        // the same room below it as the other panes (56 points).
+        .frame(height: Updater.isAvailable ? 497 : 387)
     }
 
     private var updateWords: String {
@@ -89,7 +89,7 @@ private struct VideoSettings: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Convert on the GPU (VideoToolbox)", isOn: $hardware)
+                Toggle("Convert on the GPU", isOn: $hardware)
                 Picker("Conversion quality", selection: $bitrate) {
                     Text("Low (6 Mbps)").tag(6)
                     Text("Medium (12 Mbps)").tag(12)
@@ -103,7 +103,7 @@ private struct VideoSettings: View {
                 }
                 Toggle("Always convert video", isOn: $force)
             } footer: {
-                Text("Video the device can play is passed through untouched. Only incompatible video is converted to H.264, decoded, scaled and encoded on the GPU wherever the Mac can. 4K streams use twice the bit rate.")
+                Text("Video your TV can already play is sent unchanged. Anything else is converted, on the GPU when possible. 4K uses twice the bit rate shown above.")
             }
             Section {
                 Picker("HEVC on Chromecast", selection: $castHEVC) {
@@ -112,11 +112,11 @@ private struct VideoSettings: View {
                     Text("Never").tag(EncoderSettings.CastHEVC.off.rawValue)
                 }
             } footer: {
-                Text("Automatic assumes Chromecast Ultra, Chromecast with Google TV and TVs with Chromecast built in can play HEVC and HDR.")
+                Text("Automatic sends HEVC and HDR video unchanged to newer Chromecasts (Ultra, Google TV and TVs with Chromecast built in) and converts it for older ones.")
             }
         }
         .formStyle(.grouped)
-        .frame(height: 400)
+        .frame(height: 390)   // 334 points of content, measured off screen (2026-12-02, with the shorter footers); the window sizes to this
     }
 }
 
@@ -140,7 +140,7 @@ private struct AudioSettings: View {
             } header: {
                 Text("Apple TV and AirPlay")
             } footer: {
-                Text("Dolby Digital, Dolby Digital Plus (including Atmos) and FLAC are passed through. DTS and TrueHD are converted using this setting.")
+                Text("Dolby Digital, Dolby Digital Plus (with Atmos) and FLAC are sent unchanged. Apple TV can't play DTS or Dolby TrueHD, so those are converted to the format chosen above.")
             }
             Section {
                 Picker("Stereo codec", selection: $castAudio) {
@@ -161,7 +161,7 @@ private struct AudioSettings: View {
 
 private struct SubtitleSettings: View {
     @AppStorage(Prefs.subtitleLanguage) private var language = "en"
-    @AppStorage(Prefs.subtitleAuto) private var auto = SubtitleAuto.never.rawValue
+    @AppStorage(Prefs.subtitleAuto) private var auto = SubtitleAuto.foreign.rawValue
     @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
     @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
     @AppStorage(Prefs.subtitleScale) private var scale = 1.0
@@ -175,6 +175,9 @@ private struct SubtitleSettings: View {
                 // The paragraph that stood under this (what the switch turns off) was taken
                 // out at the user's word, 2026-11-20.
                 Toggle("I don't care about subtitles", isOn: $hideNotices)
+            } footer: {
+                // Two blank lines' room before the caption settings (the user's word, 2026-12-02).
+                Color.clear.frame(height: 2)
             }
             Section {
                 LanguagePicker(title: "Closed caption language", selection: $language)
@@ -199,7 +202,7 @@ private struct SubtitleSettings: View {
                     .dimmedWhenDisabled()
                     .disabled(!OpenSubtitlesClient.hasKey)
             } footer: {
-                Text("When OpenSubtitles has subtitles made for the file, they are added to it by themselves.")
+                Text("When there is an exact match found on OpenSubtitles.")
             }
             .disabled(hideNotices)
             Section {
@@ -218,7 +221,7 @@ private struct SubtitleSettings: View {
             .disabled(hideNotices)
         }
         .formStyle(.grouped)
-        .frame(height: 427)   // 371 points of content, measured off screen (2026-12-01, with "Automatically install subtitles" and without the search switch); the window sizes to this
+        .frame(height: 459)   // 403 points of content, measured off screen (2026-12-02, with two blank lines under "I don't care about subtitles" and the one-line install footer); the window sizes to this
     }
 }
 

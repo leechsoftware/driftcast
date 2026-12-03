@@ -12,11 +12,12 @@ struct FoundSubtitlesBadge: View {
     /// Whether this mark may open the bubble by itself. Only one place does, once a video: the
     /// video window for the video playing, the details panel for one only selected.
     var announces = true
-    /// In the video window's captions bar the words say what was found and what a click does,
-    /// "Found English subtitles, add now", and for an exact match the click adds it at once, as
-    /// "Add now" does in the details panel (the user's request, 2026-11-28). Any other
-    /// match still opens the bubble, which says how near it is (close matches were given the
-    /// one click too, then taken back at the user's word the same evening).
+    /// In the video window's captions bar the words say what was found, "Found English
+    /// subtitles", and an exact or same-release match has an "Add now" button beside the pill
+    /// that adds it at once, as the details panel's does (the user's request, 2026-12-02; from
+    /// 2026-11-28 the pill read "…, add now" and its own click added it). The pill opens the
+    /// bubble, which says how near the match is (close matches were given the one click too on
+    /// 2026-11-28, then taken back at the user's word the same evening).
     var inPlayer = false
     /// Without the checkmark when the stars are there, for the details panel's narrow line: with
     /// both stars and "Add now" beside it, the pill was too wide for the panel (2026-11-29).
@@ -37,15 +38,19 @@ struct FoundSubtitlesBadge: View {
         if case .downloading = online.state(for: item.url, language: language) { return true } else { return false }
     }
 
-    /// In the player: "Found English subtitles, add now" (the user's wording, 2026-11-28; the "!"
-    /// was dropped on 2026-12-02, as on the details panel's button), for
-    /// every match; the color, and the stars for an exact one, say how good it is, and the
-    /// bubble that a lesser match opens says how near it is.
+    /// In the player: "Found English subtitles" for an exact or same-release match, with an
+    /// "Add now" button beside the pill (the user's request, 2026-12-02; until then the words
+    /// ended in ", add now" and the pill's own click added them). A close match says it isn't
+    /// exact but should work (the user's wording, 2026-12-02): it is for another release of the
+    /// film, and its click opens the bubble. The color, and the stars for an exact one, say how
+    /// good it is, and the bubble says how near it is.
     private func words(_ match: OnlineSubtitleLookup.Match) -> String {
         guard inPlayer else { return match.found }
         let subtitles = Lang.name(language).map { "\($0) subtitles" } ?? "subtitles"
         if adding { return "Adding \(subtitles)\u{2026}" }
-        return "Found \(subtitles), add now"
+        if match.inSync { return "Found \(subtitles)" }
+        // Only close matches are left: one for the same title only gets no pill (isOffered).
+        return "Found \(subtitles), not exact but should work"
     }
 
     var body: some View {
@@ -53,36 +58,20 @@ struct FoundSubtitlesBadge: View {
             AutoInstalledPill(installing: true)
         } else if !hideNotices, let best {
             let match = OnlineSubtitleLookup.Match(best)
-            // Exact and same-release (the green ones) add in one click, as "Add now" does.
-            let addsAtOnce = inPlayer && match.inSync
-            Button { if addsAtOnce { add() } else { open.toggle() } } label: {
-                // The mark with words, in a pill: what was found and how good a match it is.
-                // An exact match has a gold star on each side of its words.
-                HStack(spacing: 4) {
-                    if !(compact && match == .exact) { Image(systemName: "checkmark.bubble.fill") }
-                    if match == .exact { GoldStar() }
-                    Text(words(match))
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
+            // Exact and same-release (the green ones) get "Add now" beside the pill in the
+            // player, as the details panel has; the pill itself opens the bubble, as for any match.
+            let addButton = inPlayer && match.inSync
+            HStack(spacing: 6) {
+                pill(match)
+                if addButton {
+                    Button("Add now") { add() }
+                        .buttonStyle(.borderedProminent)
+                        .tint(match.color)
+                        .controlSize(.small)
+                        .disabled(adding)
                         .fixedSize()
-                    if match == .exact { GoldStar() }
+                        .help("Downloads them from OpenSubtitles and adds them to the video. \(OnlineSubtitleLookup.describe(best))")
                 }
-                .foregroundStyle(match.color)
-                .padding(.horizontal, compact ? 5 : 7)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(match.color.opacity(0.16)))
-                .overlay(Capsule().strokeBorder(match.color.opacity(0.45), lineWidth: 1))
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .disabled(adding)
-            .help(addsAtOnce ? "Click to download them from OpenSubtitles and add them to the video. \(OnlineSubtitleLookup.describe(best))"
-                             : "Click to add them, or see everything OpenSubtitles has for this video")
-            .accessibilityLabel(words(match))
-            .popover(isPresented: $open, arrowEdge: .bottom) {
-                FoundSubtitlesBubble(item: item, language: language, close: { open = false },
-                                     seeAll: { open = false; seeAll() })
-                    .environmentObject(player)
             }
             // A second popover on a view of its own: two on one view don't both work.
             .background(Color.clear.popover(isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } }),
@@ -96,6 +85,37 @@ struct FoundSubtitlesBadge: View {
                 // After the window has settled, or the bubble points at where the mark was.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { open = true }
             }
+        }
+    }
+
+    /// The mark with words, in a pill, opening the bubble: what was found and how good a match it is.
+    private func pill(_ match: OnlineSubtitleLookup.Match) -> some View {
+        Button { open.toggle() } label: {
+            // An exact match has a gold star on each side of its words.
+            HStack(spacing: 4) {
+                if !(compact && match == .exact) { Image(systemName: "checkmark.bubble.fill") }
+                if match == .exact { GoldStar() }
+                Text(words(match))
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .fixedSize()
+                if match == .exact { GoldStar() }
+            }
+            .foregroundStyle(match.color)
+            .padding(.horizontal, compact ? 5 : 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(match.color.opacity(0.16)))
+            .overlay(Capsule().strokeBorder(match.color.opacity(0.45), lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(adding)
+        .help("Click to add them, or see everything OpenSubtitles has for this video")
+        .accessibilityLabel(words(match))
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            FoundSubtitlesBubble(item: item, language: language, close: { open = false },
+                                 seeAll: { open = false; seeAll() })
+                .environmentObject(player)
         }
     }
 
