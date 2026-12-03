@@ -6,6 +6,9 @@ enum Prefs {
     static let hardwareEncoding = "hardwareEncoding"
     static let videoBitrate = "videoBitrateMbps"
     static let maxResolution = "maxResolution"
+    /// "Always convert video": read by nothing since 2026-12-02, when the switch was replaced
+    /// by Convert This Video (per video) and converting after a failure untouched; kept so the
+    /// key is known.
     static let forceTranscode = "forceTranscode"
     static let castHEVC = "castHEVC"
     static let castAudioCodec = "castAudioCodec"
@@ -32,6 +35,8 @@ enum Prefs {
     static let hideSubtitleNotices = "hideSubtitleNotices"
     static let subtitleScale = "subtitleScale"
     static let openSubtitlesKey = "openSubtitlesAPIKey"
+    /// "Resume videos where you left off": read by nothing since 2026-12-02, when the switch was
+    /// taken out and resuming became always on; kept so the key is known.
     static let resumePlayback = "resumePlayback"
     /// Read by nothing since 1.1.3, when playing on became always on; kept so the key is known.
     static let autoPlayNext = "autoPlayNext"
@@ -65,7 +70,6 @@ enum Prefs {
             hardwareEncoding: true,
             videoBitrate: 12,
             maxResolution: 2160,
-            forceTranscode: false,
             castHEVC: EncoderSettings.CastHEVC.auto.rawValue,
             castAudioCodec: EncoderSettings.CastAudio.aac.rawValue,
             castPassthrough: false,
@@ -80,7 +84,6 @@ enum Prefs {
             autoInstallSubtitles: true,
             hideSubtitleNotices: false,
             subtitleScale: 1.0,
-            resumePlayback: true,
             autoPlayNext: true,
             autoUpdateCheck: true,
             onlineDetails: true,

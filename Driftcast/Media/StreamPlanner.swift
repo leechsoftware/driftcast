@@ -109,7 +109,9 @@ struct EncoderSettings: Sendable, Equatable {
             hardware: Prefs.bool(Prefs.hardwareEncoding),
             videoBitrateMbps: max(2, Prefs.int(Prefs.videoBitrate)),
             maxResolution: max(480, Prefs.int(Prefs.maxResolution)),
-            forceTranscode: Prefs.bool(Prefs.forceTranscode),
+            // Set per video by the player (Convert This Video, or after a failure untouched);
+            // the Settings switch "Always convert video" was taken out on 2026-12-02.
+            forceTranscode: false,
             castHEVC: CastHEVC(rawValue: Prefs.string(Prefs.castHEVC)) ?? .auto,
             castAudio: CastAudio(rawValue: Prefs.string(Prefs.castAudioCodec)) ?? .aac,
             castPassthrough: Prefs.bool(Prefs.castPassthrough),
@@ -399,7 +401,7 @@ enum StreamPlanner {
             if info.video != nil { notes.append("Video: not sent, this device plays audio only") }
         } else if let v = info.video {
             var reasons: [String] = []
-            if settings.forceTranscode { reasons.append("conversion is forced in Settings") }
+            if settings.forceTranscode { reasons.append("this video is set to be converted") }
             if !profile.videoCodecs.contains(v.codec) { reasons.append("\(Codecs.videoName(v.codec)) isn't supported by this device") }
             if v.height > heightLimit {
                 reasons.append(v.fps > 31 && heightLimit < profile.maxHeight ? "taller than \(heightLimit)p at \(Int(v.fps.rounded())) fps" : "taller than \(heightLimit)p")

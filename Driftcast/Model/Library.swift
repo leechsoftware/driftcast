@@ -196,6 +196,18 @@ final class Library: ObservableObject {
     @Published var progress: [String: WatchProgress] = [:]
     /// Files the user has finished, so rows can show a "watched" mark.
     @Published var watched: Set<String> = []
+    /// The subtitle picked by hand for each video, by file path: a `SubtitleChoice.id`, or
+    /// `subtitleOff` for none. A video starts with it again (the user's report, 2026-12-02: a
+    /// video played with English captions picked came back with them Off, by the rule).
+    private(set) var subtitlePicks: [String: String] = [:]
+    nonisolated static let subtitleOff = "off"
+    /// Videos converted whatever the device could play, by file path: chosen with Convert This
+    /// Video (the user's go-ahead, 2026-12-02; it replaced Settings' "Always convert video",
+    /// which converted everything).
+    @Published private(set) var convertedByHand: Set<String> = []
+    /// Videos that failed to start when sent untouched and are converted on that screen since,
+    /// as `conversionKey(url, screen:)`.
+    @Published private(set) var convertedAfterFailure: Set<String> = []
 
     /// The video to select and scroll to after videos were added (dropped, chosen, opened):
     /// the first of them. `count` makes every add a change, the same video twice included.
@@ -230,6 +242,10 @@ final class Library: ObservableObject {
         var progress: [String: WatchProgress]
         var watched: [String]?
         var selection: UUID?
+        /// Since 1.1.6 build 20; absent from older files.
+        var subtitlePicks: [String: String]?
+        var convertedByHand: [String]?
+        var convertedAfterFailure: [String]?
     }
 
     private var saveWork: DispatchWorkItem?
@@ -294,6 +310,9 @@ final class Library: ObservableObject {
         playlists = stored.playlists
         progress = stored.progress
         watched = Set(stored.watched ?? [])
+        subtitlePicks = stored.subtitlePicks ?? [:]
+        convertedByHand = Set(stored.convertedByHand ?? [])
+        convertedAfterFailure = Set(stored.convertedAfterFailure ?? [])
         // Without this the selection's change scheduled a save of the list just read, half a
         // second after every launch: a write for nothing, and one that could land on top of
         // a newer list written in between.
@@ -314,7 +333,9 @@ final class Library: ObservableObject {
             unreadFile = false
         }
         saveWork?.cancel()
-        let stored = Stored(playlists: playlists, progress: progress, watched: Array(watched), selection: selection)
+        let stored = Stored(playlists: playlists, progress: progress, watched: Array(watched), selection: selection,
+                            subtitlePicks: subtitlePicks, convertedByHand: Array(convertedByHand),
+                            convertedAfterFailure: Array(convertedAfterFailure))
         let file = file
         let work = DispatchWorkItem { file.write { try JSONEncoder().encode(stored) } }
         saveWork = work
@@ -328,7 +349,9 @@ final class Library: ObservableObject {
         guard !unreadFile else { return }
         saveWork?.cancel()
         saveWork = nil
-        let stored = Stored(playlists: playlists, progress: progress, watched: Array(watched), selection: selection)
+        let stored = Stored(playlists: playlists, progress: progress, watched: Array(watched), selection: selection,
+                            subtitlePicks: subtitlePicks, convertedByHand: Array(convertedByHand),
+                            convertedAfterFailure: Array(convertedAfterFailure))
         let file = file
         file.queue.sync { file.write { try JSONEncoder().encode(stored) } }
     }
@@ -988,6 +1011,44 @@ final class Library: ObservableObject {
     func clearProgress(_ url: URL) {
         progress.removeValue(forKey: url.path)
         watched.remove(url.path)
+        save()
+    }
+
+    // MARK: Subtitle picks
+
+    /// The subtitle picked by hand for a video, if one was: a `SubtitleChoice.id` or `subtitleOff`.
+    func subtitlePick(for url: URL) -> String? { subtitlePicks[url.path] }
+
+    func rememberSubtitlePick(_ id: String, for url: URL) {
+        guard subtitlePicks[url.path] != id else { return }
+        subtitlePicks[url.path] = id
+        save()
+    }
+
+    // MARK: Conversion
+
+    /// A video and the screen it failed on untouched: "path", a line break, then the screen.
+    nonisolated static func conversionKey(_ url: URL, screen: String) -> String { url.path + "\n" + screen }
+
+    /// Whether a video is converted on this screen, by hand or since it failed there untouched.
+    func convertsVideo(_ url: URL, on screen: String) -> Bool {
+        convertedByHand.contains(url.path) || convertedAfterFailure.contains(Self.conversionKey(url, screen: screen))
+    }
+
+    /// Convert This Video. Turning it off also forgets the screens it failed on, so the video is
+    /// sent untouched again everywhere (and converted again by itself where it still fails).
+    func setConverts(_ on: Bool, _ url: URL) {
+        if on {
+            convertedByHand.insert(url.path)
+        } else {
+            convertedByHand.remove(url.path)
+            convertedAfterFailure = convertedAfterFailure.filter { !$0.hasPrefix(url.path + "\n") }
+        }
+        save()
+    }
+
+    func rememberConversionAfterFailure(_ url: URL, on screen: String) {
+        guard convertedAfterFailure.insert(Self.conversionKey(url, screen: screen)).inserted else { return }
         save()
     }
 }

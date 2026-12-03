@@ -111,6 +111,17 @@ check(!PlaybackController.subtitlesWanted(audio: ruleAudio(nil)) && !PlaybackCon
 check(PlaybackController.subtitlesWanted(audio: ruleAudio("fre")) && !PlaybackController.subtitlesWanted(audio: ruleAudio("eng")),
       "another language: French audio turns English subtitles on, English audio doesn't")
 Prefs.defaults.removeObject(forKey: Prefs.subtitleLanguage)
+// A subtitle picked by hand for a video comes back with it, Off included (the user's report,
+// 2026-12-02: English picked, and the video played again started Off by the rule).
+check(PlaybackController.rememberedSubtitle(nil, in: summaryChoices) == nil, "no subtitle picked by hand: the rules decide")
+check(PlaybackController.rememberedSubtitle(Library.subtitleOff, in: summaryChoices) == .some(nil), "Off picked by hand: the video starts Off")
+check(PlaybackController.rememberedSubtitle(summaryChoices[1].id, in: summaryChoices) == .some(summaryChoices[1]),
+      "a track picked by hand: the video starts with it")
+check(PlaybackController.rememberedSubtitle("external-/tmp/gone.srt", in: summaryChoices) == nil, "a picked file that was taken off: the rules decide")
+Prefs.defaults.set(true, forKey: Prefs.hideSubtitleNotices)
+check(PlaybackController.rememberedSubtitle(summaryChoices[1].id, in: summaryChoices) == nil,
+      "don't care about subtitles: a pick doesn't turn one on")
+Prefs.defaults.removeObject(forKey: Prefs.hideSubtitleNotices)
 // "Automatically install subtitles" is on until it is turned off (the user's request, 2026-12-01).
 check(Prefs.bool(Prefs.autoInstallSubtitles), "Settings: subtitles found online that match are installed by themselves unless turned off")
 
@@ -126,6 +137,18 @@ check(castPlan.isTranscodingVideo, "basic Chromecast transcodes HEVC")
 let mp4Info = try! await_ { try await MediaProbe.shared.probe(mp4) }.get()
 let mp4Plan = StreamPlanner.plan(info: mp4Info, file: mp4, profile: .chromecast(model: "Chromecast", settings: settings), settings: settings, audioIndex: nil, subtitle: nil, options: PlaybackOptions())
 check(mp4Plan.mode == .direct, "mp4 h264/aac is direct play")
+// A video the device wouldn't play untouched is tried again converted (2026-12-02): one sent as
+// it is, not one already set to be converted or whose picture was being converted anyway.
+check(PlaybackController.shouldRetryConverted(mp4Plan, alreadyConverted: false), "a video sent untouched that fails is tried again converted")
+check(!PlaybackController.shouldRetryConverted(mp4Plan, alreadyConverted: true), "not tried again when it is already set to be converted")
+check(!PlaybackController.shouldRetryConverted(castPlan, alreadyConverted: false), "not tried again when its picture was converted already")
+var forcedMp4 = settings; forcedMp4.forceTranscode = true
+let forcedPlan = StreamPlanner.plan(info: mp4Info, file: mp4, profile: .chromecast(model: "Chromecast", settings: settings), settings: forcedMp4, audioIndex: nil, subtitle: nil, options: PlaybackOptions())
+check(forcedPlan.isTranscodingVideo && forcedPlan.notes.joined(separator: " ").contains("set to be converted"),
+      "a video set to be converted is converted though the device plays it: \(forcedPlan.notes.first ?? "")")
+Prefs.defaults.set(true, forKey: Prefs.forceTranscode)
+check(!EncoderSettings.current().forceTranscode, "the old \"Always convert video\" setting no longer converts everything")
+Prefs.defaults.removeObject(forKey: Prefs.forceTranscode)
 
 // Direct play over HTTP with ranges
 let direct = StreamSession(plan: mp4Plan, source: mp4, duration: mp4Info.duration, grid: nil, cues: nil)
@@ -813,6 +836,35 @@ do {
         check(opened != nil && listed(lib, "harness-pause").count == 3 && listed(reread, "harness-pause") == listed(lib, "harness-pause"),
               "dropping, opening another and pausing keeps every video, in the list and on disk: \(listed(reread, "harness-pause"))")
         lib.deletePlaylist(pl)
+        lib.saveNow()
+    }
+
+    // The subtitle picked by hand for a video is saved with the library and read back.
+    do {
+        let file = URL(fileURLWithPath: "/tmp/harness-subtitle-pick.mkv")
+        lib.rememberSubtitlePick("embedded-3", for: file)
+        lib.saveNow()
+        check(Library().subtitlePick(for: file) == "embedded-3", "a subtitle picked by hand is saved for its video and read back")
+        lib.rememberSubtitlePick(Library.subtitleOff, for: file)
+        lib.saveNow()
+        check(Library().subtitlePick(for: file) == Library.subtitleOff, "Off picked by hand is saved for its video too")
+    }
+
+    // Convert This Video, and conversion learned from a failure untouched, per screen (2026-12-02).
+    do {
+        let file = URL(fileURLWithPath: "/tmp/harness-convert.mkv")
+        lib.setConverts(false, file)
+        check(!lib.convertsVideo(file, on: "mac"), "a video isn't converted unless set to be")
+        lib.rememberConversionAfterFailure(file, on: "cast:abc")
+        check(lib.convertsVideo(file, on: "cast:abc") && !lib.convertsVideo(file, on: "mac"),
+              "a video that failed untouched on one screen is converted there only")
+        lib.saveNow()
+        check(Library().convertsVideo(file, on: "cast:abc"), "a conversion learned from a failure is saved")
+        lib.setConverts(true, file)
+        check(lib.convertsVideo(file, on: "mac") && lib.convertsVideo(file, on: "airplay"), "Convert This Video converts it on every screen")
+        lib.setConverts(false, file)
+        check(!lib.convertsVideo(file, on: "mac") && !lib.convertsVideo(file, on: "cast:abc"),
+              "turning Convert This Video off sends it untouched again everywhere")
         lib.saveNow()
     }
 

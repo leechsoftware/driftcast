@@ -9,7 +9,7 @@ your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so nearly any file plays on nearly
 any device without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.6 (build 19), released 2 December 2026. It is
+This document describes version 1.1.6 (build 20), released 2 December 2026. It is
 written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
 version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)" or "since
@@ -111,7 +111,15 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   gets 1080p with HEVC and HDR; Ultra, Google TV and TVs with Cast built in get 4K, HEVC, VP9
   and HDR; only the Google TV Streamer gets AV1.
 - Maximum resolution (4K, 1080p, 720p) and conversion quality (6, 12, 20 or 30 Mbps, doubled
-  for 4K) are adjustable; "Always convert video" forces conversion for troubleshooting.
+  for 4K) are adjustable.
+- **Convert This Video** (in a video's right-click menu and the Playback menu) converts one
+  video whatever the device says it can play, for a black picture or stutter the device
+  doesn't report; it is remembered for that video. A video sent untouched that the device
+  won't start (it refuses the load, or reports an error within 30 seconds) is started again
+  converted by itself, once, and converted on that screen (this Mac, AirPlay, or that
+  Chromecast) from then on; turning Convert This Video off forgets that too. Both replaced
+  the Settings switch "Always convert video" (until 2 December 2026), which converted every
+  video.
 
 ### Film and show details
 - A **details panel** beside the playlist (toolbar button, ⌥⌘I, or View > Show Details, which reads Hide Details while it is open) shows
@@ -316,7 +324,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   another language, the default, or Never; until 2 December 2026 two switches, "Always turn on
   closed captions" and "Turn them on when the audio is in another language"), in the caption
   language you choose (the language macOS runs in, until changed). Audio the file names no
-  language for counts as yours, so an untagged English film starts without subtitles. Unless
+  language for counts as yours, so an untagged English film starts without subtitles. A
+  subtitle you pick for a video yourself (Off included) is remembered for it, so it starts
+  that way the next time it plays (since 1.1.6 build 20; before, the rules chose again). Unless
   it is Never, a full track in that language is
   used, else a forced one (signs and foreign lines) in it. Until 1.1.6, "Search OpenSubtitles when the video
   has none in this language" made a video that lacked them wait a few seconds as it started
@@ -571,7 +581,7 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **View:** Show Details (⌥⌘I), plus the standard sidebar and toolbar items.
 - **Playback:** Play/Pause (⌘P), Stop (⌘.), Skip Forward/Back 10 Seconds (⌥→ / ⌥←), Skip
   Forward/Back 1 Minute (⌥⇧→ / ⌥⇧←), Next/Previous Video (⇧⌘→ / ⇧⌘←), Volume Up/Down (⌘↑ / ⌘↓),
-  Mute (since 1.1.3; it follows a TV muted with its own remote), Audio Track submenu, Volume Booster, Downmix to Stereo, Audio Delay (⌥⌘] later, ⌥⌘[
+  Mute (since 1.1.3; it follows a TV muted with its own remote), Audio Track submenu, Volume Booster, Downmix to Stereo, Convert This Video (since 1.1.6 build 20), Audio Delay (⌥⌘] later, ⌥⌘[
   earlier, Reset).
 - **Output:** This Mac, Apple TV or AirPlay TV…, every Chromecast found (speakers in a
   submenu), Disconnect from Chromecast, Search for Devices Again.
@@ -581,7 +591,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **Help:** Driftcast Help, Report a Problem…, Driftcast on GitHub,
   Driftcast Website, Show Error Log (new in 1.1.1).
 - **Right-click on a video:** Play / Resume from 12:34 / Pause / Stop, Play from Beginning, Add
-  Subtitle File…, Find Subtitles Online…, Details (the Details window), Rename (with one
+  Subtitle File…, Find Subtitles Online…, Convert This Video (one video clicked; since 1.1.6
+  build 20), Details (the Details window), Rename (with one
   video clicked; new in 1.1.3), Show in Finder, Mark as Watched / Unwatched, Move to Playlist
   (any playlist or a new one), Select All, Sort (new in 1.1.3), Add Videos…, Remove from
   Playlist,
@@ -604,8 +615,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   list.
 
 ### Settings
-- **General:** resume where you left off (the next video always plays on; until 1.1.3 that
-  was a switch here); keep a list of
+- **General:** videos always resume where you left off (a switch here until 2 December
+  2026) and the next one always plays on (a switch until 1.1.3); keep a list of
   the videos you watch, with Show in Finder (new in 1.1.1; since 1.1.2 the button is
   Export…); look up posters
   and details online, show poster when a movie starts (the title card, three seconds);
@@ -613,7 +624,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   ffmpeg to use (the built-in copy, or a folder of your own); a folder chosen then is still
   used. Since 1.1.3 the Settings panes carry no explanatory paragraphs under the poster
   switch, "I don't care about subtitles" or the picture-subtitle settings.
-- **Video:** convert on the GPU (VideoToolbox); conversion quality; maximum resolution; always convert; HEVC
+- **Video:** convert on the GPU (VideoToolbox in the code; the switch's name lost the word on
+  2 December 2026); conversion quality; maximum resolution; HEVC
   on Chromecast (automatic by model, always, never).
 - **Audio:** preferred audio language (the Mac's language until changed); surround conversion for Apple devices (Dolby Digital
   Plus 5.1, lossless FLAC, stereo AAC); Chromecast stereo codec (AAC or Opus); pass through

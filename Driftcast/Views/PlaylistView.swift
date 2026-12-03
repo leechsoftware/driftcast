@@ -257,9 +257,9 @@ struct PlaylistView: View {
             if isCurrent {
                 Button(player.isPlaying ? "Pause" : "Resume") { player.togglePause() }
                 Button("Stop") { player.stop() }
-            } else if Prefs.bool(Prefs.resumePlayback), let resume = library.resumePosition(for: item.url) {
-                // Only with "resume where I left off" on: with it off the video starts at 0,
-                // and the menu promised a place it wouldn't go to.
+            } else if let resume = library.resumePosition(for: item.url) {
+                // Resuming is always on since 2026-12-02 (the switch was taken out), so the
+                // place the menu promises is the one playing goes to.
                 Button("Resume from \(formatTime(resume))") { player.play(item, queue: playlist.items) }
             } else {
                 Button("Play") { player.play(item, queue: playlist.items) }
@@ -269,6 +269,13 @@ struct PlaylistView: View {
                 Divider()
                 Button("Add Subtitle File…") { player.chooseSubtitleFile() }
                 Button("Find Subtitles Online…") { player.showSubtitleSearch = true }
+            }
+            if items.count == 1 {
+                Divider()
+                // For a video the device says it plays but doesn't (a black picture, stutter), in
+                // place of Settings' "Always convert video", which converted everything (2026-12-02).
+                Toggle("Convert This Video", isOn: Binding(get: { player.convertsVideo(item) },
+                                                           set: { player.setConverts($0, for: item) }))
             }
             Divider()
             Button("Details") {

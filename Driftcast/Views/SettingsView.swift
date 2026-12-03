@@ -17,7 +17,6 @@ struct SettingsView: View {
 }
 
 private struct GeneralSettings: View {
-    @AppStorage(Prefs.resumePlayback) private var resume = true
     @AppStorage(Prefs.autoUpdateCheck) private var autoUpdate = true
     @AppStorage(Prefs.onlineDetails) private var onlineDetails = true
     @AppStorage(Prefs.titleCard) private var titleCard = true
@@ -26,9 +25,8 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            Section {
-                Toggle("Resume videos where you left off", isOn: $resume)
-            }
+            // "Resume videos where you left off" stood first, in a section of its own, until
+            // 2026-12-02; it was taken out at the user's word and resuming is always on.
             Section {
                 Toggle("Look up posters and details online", isOn: $onlineDetails)
                 // The optional key field for a ratings service and its link were taken out at
@@ -37,6 +35,11 @@ private struct GeneralSettings: View {
             } header: {
                 Text("Film and show details")
             }
+            // A little room before the watched list (the user's word, 2026-12-02): an empty
+            // section adds 10 points to the 10 between boxes and draws nothing. A footer spacer
+            // adds at least 30 (the user found that a line too many), and padding on the next
+            // section goes inside its box. macOS has no listSectionSpacing.
+            Section {}
             // Above Updates since 1.1.3 (the user's call, 2026-11-20).
             Section {
                 Toggle("Keep a list of the videos you watch", isOn: $watchedList)
@@ -61,10 +64,11 @@ private struct GeneralSettings: View {
         // The ffmpeg section (which copy is in use, Choose Folder…) and the paragraph under the
         // poster checkbox were taken out at the user's word, 2026-11-20. A folder chosen
         // before is still honored by `FFmpeg.tool`; only the way to pick one here is gone.
-        // Measured off screen: 441 points of content with Updates (493 before the watched list's
-        // paragraph was taken out, 2026-12-02; 571 before the key field and its link were), so
-        // the same room below it as the other panes (56 points).
-        .frame(height: Updater.isAvailable ? 497 : 387)
+        // Measured off screen: 385 points of content with Updates (375 before the room above
+        // the watched list, 2026-12-02; 441 before the resume switch was taken out; 493 before
+        // the watched list's paragraph; 571 before the key field and its link), so the same
+        // room below it as the other panes (56 points).
+        .frame(height: Updater.isAvailable ? 441 : 331)
     }
 
     private var updateWords: String {
@@ -83,7 +87,6 @@ private struct VideoSettings: View {
     @AppStorage(Prefs.hardwareEncoding) private var hardware = true
     @AppStorage(Prefs.videoBitrate) private var bitrate = 12
     @AppStorage(Prefs.maxResolution) private var maxResolution = 2160
-    @AppStorage(Prefs.forceTranscode) private var force = false
     @AppStorage(Prefs.castHEVC) private var castHEVC = EncoderSettings.CastHEVC.auto.rawValue
 
     var body: some View {
@@ -101,9 +104,11 @@ private struct VideoSettings: View {
                     Text("1080p").tag(1080)
                     Text("720p").tag(720)
                 }
-                Toggle("Always convert video", isOn: $force)
+                // "Always convert video" stood here until 2026-12-02: one video at a time now,
+                // with Convert This Video, and by itself for one that fails untouched.
             } footer: {
-                Text("Video your TV can already play is sent unchanged. Anything else is converted, on the GPU when possible. 4K uses twice the bit rate shown above.")
+                // "4K uses twice the bit rate shown above." ended this until 2026-12-02 (the user's word).
+                Text("Video your TV can already play is sent unchanged. Anything else is converted, on the GPU when possible.")
             }
             Section {
                 Picker("HEVC on Chromecast", selection: $castHEVC) {
@@ -116,7 +121,7 @@ private struct VideoSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(height: 390)   // 334 points of content, measured off screen (2026-12-02, with the shorter footers); the window sizes to this
+        .frame(height: 353)   // 297 points of content, measured off screen (2026-12-02, without "Always convert video"); the window sizes to this
     }
 }
 

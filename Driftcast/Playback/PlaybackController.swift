@@ -105,6 +105,9 @@ final class PlaybackController: ObservableObject {
     /// The video window was closed while the video was still loading on this Mac: it comes up
     /// paused when it is ready, and the window isn't opened again for it.
     private var pauseWhenLoaded = false
+    /// When the device took the current load: a failure soon after it, with the video sent
+    /// untouched, is taken as the device not playing the file, and it is tried again converted.
+    private var loadedAt: Date?
     /// A video marked watched or unwatched by hand while it plays. The mark is the last word:
     /// where the video had got to isn't saved over it five seconds later.
     private var progressSetByHand: URL?
@@ -286,9 +289,10 @@ final class PlaybackController: ObservableObject {
         start(item, at: fromBeginning ? 0 : resumePoint(for: item), fresh: true)
     }
 
+    /// Always where it was left off, since 2026-12-02: the "Resume videos where you left off"
+    /// switch was taken out at the user's word (Play from Beginning starts one at 0).
     private func resumePoint(for item: MediaItem) -> Double {
-        guard Prefs.bool(Prefs.resumePlayback) else { return 0 }
-        return library.resumePosition(for: item.url) ?? 0
+        library.resumePosition(for: item.url) ?? 0
     }
 
     /// `fresh` is a video picked or reached in the playlist, not one loaded again after a seek
@@ -332,6 +336,10 @@ final class PlaybackController: ObservableObject {
         seekableRange = time...time
         phase = .preparing("Opening \(item.displayName)…")
         var created: StreamSession?
+        // Set once the device has been asked to play: a failure after that may be the device
+        // not playing the file, which converting can fix.
+        var loadSent = false
+        loadedAt = nil
 
         func stale() -> Bool {
             guard token != loadToken else { return false }
@@ -355,9 +363,19 @@ final class PlaybackController: ObservableObject {
                 let audio = info.audio.first { $0.index == audioIndex }
                 let automatic = Self.startingSubtitle(subtitleChoices, audio: audio, added: item.extraSubtitles)
                 switch startSubtitle {
-                case .automatic: subtitle = automatic
-                case .off: subtitle = nil
-                case .use(let choice): subtitle = subtitleChoices.contains(choice) ? choice : automatic
+                case .automatic:
+                    // What was picked by hand for this video last time, else the rules.
+                    if let picked = Self.rememberedSubtitle(library.subtitlePick(for: item.url), in: subtitleChoices) {
+                        subtitle = picked
+                    } else {
+                        subtitle = automatic
+                    }
+                case .off:
+                    subtitle = nil
+                    library.rememberSubtitlePick(Library.subtitleOff, for: item.url)
+                case .use(let choice):
+                    subtitle = subtitleChoices.contains(choice) ? choice : automatic
+                    if subtitleChoices.contains(choice) { library.rememberSubtitlePick(choice.id, for: item.url) }
                 }
                 startSubtitle = .automatic   // one video only; the next starts by the rules again
                 tracksOwed = nil
@@ -366,8 +384,12 @@ final class PlaybackController: ObservableObject {
                 // lookup with "Automatically install subtitles" finds them without the wait.
             }
 
-            let settings = EncoderSettings.current()
-            plannedSettings = settings
+            let base = EncoderSettings.current()
+            plannedSettings = base
+            // Converted whatever the device could play when Convert This Video is on, or when the
+            // video failed to start untouched on this screen before.
+            var settings = base
+            settings.forceTranscode = library.convertsVideo(item.url, on: screenKey)
             let profile: DeviceProfile
             switch output {
             case .local: profile = .apple()
@@ -533,8 +555,10 @@ final class PlaybackController: ObservableObject {
 
             phase = .preparing("Starting playback on \(outputName)…")
             if isLocal && isAirPlaying { airPlayExpectedSince = Date(); airPlayProblem = nil }
+            loadSent = true
             try await target.load(request)
             if stale() { return }
+            loadedAt = Date()
             phase = .buffering
             // A video picked or reached in the playlist, not one reloaded after a seek or a
             // change of screen.
@@ -565,8 +589,52 @@ final class PlaybackController: ObservableObject {
             // Nothing is being served any more: the Mac may sleep again.
             if session == nil { setStreaming(false) }
             ErrorLog.record("Playback", "\(item.url.lastPathComponent) on \(outputName)", error: error)
+            // The device was asked and wouldn't play it: tried again converted, once. Not when it
+            // never fetched the stream (a network or firewall matter, which converting can't fix).
+            var unreachable = false
+            if case CastError.unreachable = error { unreachable = true }
+            if loadSent, !unreachable, retryConverted(item, after: error.localizedDescription) { return }
             phase = .failed(error.localizedDescription)
         }
+    }
+
+    /// The screen a conversion learned from a failure is kept for: this Mac, the AirPlay
+    /// device it plays to, or a Chromecast by its id.
+    var screenKey: String {
+        switch output {
+        case .local: return isAirPlaying ? "airplay" : "mac"
+        case .cast(let d): return "cast:\(d.id)"
+        }
+    }
+
+    /// How soon after the device took a video a failure counts as it not playing the file.
+    static let untouchedFailureWindow: TimeInterval = 30
+
+    /// Whether a failed video is worth trying again converted: one whose picture was sent
+    /// untouched (copied or as the file itself), not already set to be converted.
+    nonisolated static func shouldRetryConverted(_ plan: StreamPlan, alreadyConverted: Bool) -> Bool {
+        !alreadyConverted && plan.video != nil && !plan.isAudioOnly && !plan.isTranscodingVideo
+    }
+
+    /// A video sent untouched that the device wouldn't play: started again converted, and
+    /// converted on this screen from then on (the user's go-ahead, 2026-12-02). False when it
+    /// isn't worth it, so the failure is shown.
+    private func retryConverted(_ item: MediaItem, after problem: String) -> Bool {
+        guard nowPlaying?.id == item.id, let plan,
+              Self.shouldRetryConverted(plan, alreadyConverted: library.convertsVideo(item.url, on: screenKey)) else { return false }
+        library.rememberConversionAfterFailure(item.url, on: screenKey)
+        ErrorLog.record("Playback", "\(item.url.lastPathComponent) didn't play untouched on \(outputName) (\(problem)); trying it converted")
+        start(item, at: position, fresh: false)
+        return true
+    }
+
+    /// Convert This Video, as its menu items show it: on for this screen.
+    func convertsVideo(_ item: MediaItem) -> Bool { library.convertsVideo(item.url, on: screenKey) }
+
+    /// Convert This Video turned on or off; the video playing is loaded again where it was.
+    func setConverts(_ on: Bool, for item: MediaItem) {
+        library.setConverts(on, item.url)
+        if nowPlaying?.id == item.id { reload() }
     }
 
     private func teardownSession() {
@@ -601,6 +669,9 @@ final class PlaybackController: ObservableObject {
         if case .preparing = phase { return }
         if let e = s.error {
             ErrorLog.record("Playback", "\(nowPlaying?.url.lastPathComponent ?? "?") on \(outputName): \(e)")
+            // Soon after the device took a video sent untouched: tried again converted, once.
+            if let item = nowPlaying, let at = loadedAt, Date().timeIntervalSince(at) < Self.untouchedFailureWindow,
+               retryConverted(item, after: e) { return }
             phase = .failed(e)
             setStreaming(false)   // a failed video doesn't keep the Mac awake
             return
@@ -882,7 +953,13 @@ final class PlaybackController: ObservableObject {
         reload()
     }
 
-    func selectSubtitle(_ choice: SubtitleChoice?) {
+    /// A subtitle picked for the video playing, from a menu, the details panel or by adding a
+    /// file. It is remembered for that video, which starts with it next time (Off included);
+    /// `remember` is false when the change isn't a choice, as when the file on is taken off.
+    func selectSubtitle(_ choice: SubtitleChoice?, remember: Bool = true) {
+        if remember, let item = nowPlaying {
+            library.rememberSubtitlePick(choice?.id ?? Library.subtitleOff, for: item.url)
+        }
         guard choice != subtitle else { return }
         subtitle = choice
         reload()
@@ -979,7 +1056,7 @@ final class PlaybackController: ObservableObject {
         } else {
             subtitleChoices.removeAll { $0 == choice }
         }
-        if subtitle == choice, !subtitleChoices.contains(choice) { selectSubtitle(nil) }
+        if subtitle == choice, !subtitleChoices.contains(choice) { selectSubtitle(nil, remember: false) }
     }
 
     /// Adds the videos or folders and plays the first of them: what Open… chose, and files
@@ -1105,6 +1182,17 @@ final class PlaybackController: ObservableObject {
     /// details panel said "Off" (the user's report, 2026-11-29). Not with "I don't care about
     /// subtitles", under which nothing comes on by itself. Files installed by themselves
     /// ("Automatically install subtitles") count the same: installed, they are on.
+    /// The subtitle picked by hand for a video last time, when it can still be had: `.some(nil)`
+    /// for Off, `.some(choice)` for a track or file still among `choices`, nil when there is no
+    /// pick or it is gone (a file taken off), so the rules decide. Nothing comes on by itself
+    /// with "I don't care about subtitles", a pick included.
+    nonisolated static func rememberedSubtitle(_ id: String?, in choices: [SubtitleChoice]) -> SubtitleChoice?? {
+        guard let id, !Prefs.bool(Prefs.hideSubtitleNotices) else { return nil }
+        if id == Library.subtitleOff { return .some(nil) }
+        guard let choice = choices.first(where: { $0.id == id }) else { return nil }
+        return .some(choice)
+    }
+
     nonisolated static func startingSubtitle(_ choices: [SubtitleChoice], audio: MediaInfo.Audio?, added: [URL]) -> SubtitleChoice? {
         if !Prefs.bool(Prefs.hideSubtitleNotices) {
             let attached = added.map(SubtitleChoice.external).filter(choices.contains)

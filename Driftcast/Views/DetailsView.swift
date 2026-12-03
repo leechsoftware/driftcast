@@ -697,7 +697,8 @@ struct FileInfoSection: View {
     }
 
     private func planNotes(_ info: MediaInfo) -> [String] {
-        let settings = EncoderSettings.current()
+        var settings = EncoderSettings.current()
+        settings.forceTranscode = player.convertsVideo(item)
         let profile: DeviceProfile
         switch player.output {
         case .local: profile = .apple()

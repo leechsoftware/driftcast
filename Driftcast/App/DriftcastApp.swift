@@ -233,6 +233,10 @@ struct PlaybackCommands: Commands {
                 .disabled(player.nowPlaying == nil)
             Toggle("Downmix to Stereo", isOn: Binding(get: { player.options.downmix }, set: { player.setDownmix($0) }))
                 .disabled(player.nowPlaying == nil)
+            // The video playing, converted whatever the device says it plays (2026-12-02).
+            Toggle("Convert This Video", isOn: Binding(get: { player.nowPlaying.map(player.convertsVideo) ?? false },
+                                                       set: { on in if let item = player.nowPlaying { player.setConverts(on, for: item) } }))
+                .disabled(player.nowPlaying == nil)
             Menu("Audio Delay") {
                 Text(String(format: "Current: %+.2f s", player.options.avSyncOffset))
                 Button("Later by 0.05 s") { player.nudgeAVSync(0.05) }
