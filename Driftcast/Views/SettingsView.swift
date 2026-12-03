@@ -165,7 +165,6 @@ private struct SubtitleSettings: View {
     @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
     @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
     @AppStorage(Prefs.subtitleScale) private var scale = 1.0
-    @AppStorage(Prefs.ocrSubtitles) private var ocr = true
 
     var body: some View {
         Form {
@@ -182,15 +181,15 @@ private struct SubtitleSettings: View {
             Section {
                 LanguagePicker(title: "Closed caption language", selection: $language)
                     .dimmedWhenDisabled()
-                Toggle("Always turn on closed captions", isOn: Binding(
-                    get: { auto == SubtitleAuto.always.rawValue },
-                    set: { auto = $0 ? SubtitleAuto.always.rawValue : SubtitleAuto.never.rawValue }))
-                    .dimmedWhenDisabled()
-                Toggle("Turn them on when the audio is in another language", isOn: Binding(
-                    get: { auto == SubtitleAuto.foreign.rawValue },
-                    set: { auto = $0 ? SubtitleAuto.foreign.rawValue : SubtitleAuto.never.rawValue }))
-                    .dimmedWhenDisabled()
-                    .disabled(auto == SubtitleAuto.always.rawValue)
+                // One menu for the one setting (the user's call, 2026-12-02). Until then it was two
+                // switches, "Always turn on closed captions" and "Turn them on when the audio is in
+                // another language", the second grayed out while the first was on.
+                Picker("Turn on closed captions", selection: $auto) {
+                    Text("Always").tag(SubtitleAuto.always.rawValue)
+                    Text("When the audio is in another language").tag(SubtitleAuto.foreign.rawValue)
+                    Text("Never").tag(SubtitleAuto.never.rawValue)
+                }
+                .dimmedWhenDisabled()
                 // "Search OpenSubtitles when the video has none in this language" and the
                 // paragraph under this section were taken out at the user's word, 2026-12-01.
             }
@@ -206,8 +205,8 @@ private struct SubtitleSettings: View {
             }
             .disabled(hideNotices)
             Section {
-                Toggle("Convert picture subtitles (PGS, VobSub) to text", isOn: $ocr)
-                    .dimmedWhenDisabled()
+                // "Convert picture subtitles to text" stood above this until 2026-12-02; it was
+                // taken out at the user's word, as OCR falls back to drawing them in by itself.
                 LabeledContent("Subtitle size") {
                     HStack {
                         Slider(value: $scale, in: SubtitleSize.range, step: SubtitleSize.step)
@@ -215,13 +214,13 @@ private struct SubtitleSettings: View {
                     }
                 }
                 .dimmedWhenDisabled()
-                // The paragraph that stood under these two (what the conversion costs, where
-                // the size applies) was taken out at the user's word, 2026-11-20.
+                // The paragraph that stood under this and the OCR switch (what the conversion
+                // costs, where the size applies) was taken out at the user's word, 2026-11-20.
             }
             .disabled(hideNotices)
         }
         .formStyle(.grouped)
-        .frame(height: 459)   // 403 points of content, measured off screen (2026-12-02, with two blank lines under "I don't care about subtitles" and the one-line install footer); the window sizes to this
+        .frame(height: 386)   // 330 points of content, measured off screen (2026-12-02, with the "Turn on closed captions" menu and without the OCR switch); the window sizes to this
     }
 }
 

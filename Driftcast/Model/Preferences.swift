@@ -35,6 +35,9 @@ enum Prefs {
     static let resumePlayback = "resumePlayback"
     /// Read by nothing since 1.1.3, when playing on became always on; kept so the key is known.
     static let autoPlayNext = "autoPlayNext"
+    /// "Convert picture subtitles to text": read by nothing since 2026-12-02, when the switch
+    /// was taken out and OCR became always on (a subtitle it can't read is drawn into the
+    /// picture by itself); kept so the key is known.
     static let ocrSubtitles = "ocrPictureSubtitles"
     static let autoUpdateCheck = "checkForUpdatesAutomatically"
     /// Posters, plot, people and ratings from Wikipedia, Wikidata and TVmaze.
@@ -70,8 +73,8 @@ enum Prefs {
             audioLanguage: systemLanguage,
             subtitleLanguage: systemLanguage,
             autoSubtitles: false,
-            // "Turn them on when the audio is in another language" is on by default (the user's
-            // word, 2026-12-02); it was off. A stored choice, including "Always", still wins.
+            // "Turn on closed captions: When the audio is in another language" by default (the user's
+            // word, 2026-12-02); it was Never. A stored choice, including "Always", still wins.
             subtitleAuto: SubtitleAuto.foreign.rawValue,
             autoSearchSubtitles: false,
             autoInstallSubtitles: true,
@@ -79,7 +82,6 @@ enum Prefs {
             subtitleScale: 1.0,
             resumePlayback: true,
             autoPlayNext: true,
-            ocrSubtitles: true,
             autoUpdateCheck: true,
             onlineDetails: true,
             titleCard: true,

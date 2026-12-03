@@ -104,18 +104,15 @@ struct PlaylistView: View {
                 .toolbar {
                     // Beside the playlist's name, the list they add to, rather than with the
                     // playback controls on the right. The folder is the Mac's picture for opening
-                    // a file: it plays what is chosen. The plus only lists it.
+                    // a file: it plays what is chosen, and several videos or a folder are added
+                    // to the list. A plus beside it (Add Videos, listing without playing) was
+                    // taken out at the user's word, 2026-12-02, as doing the same thing; Add
+                    // Videos… stays in the File menu (⇧⌘O) and the empty playlist.
                     ToolbarItem(placement: .navigation) {
                         Button { player.chooseAndOpen(into: playlist.id) } label: {
                             Label("Open", systemImage: "folder")
                         }
-                        .help("Open a video from your Mac and play it")
-                    }
-                    ToolbarItem(placement: .navigation) {
-                        Button { library.presentOpenPanel(into: playlist.id) } label: {
-                            Label("Add Videos", systemImage: "plus")
-                        }
-                        .help("Add videos or folders to this playlist without playing them")
+                        .help("Open videos from your Mac and play them (⌘O)")
                     }
                     ToolbarItem(placement: .primaryAction) {
                         OutputPicker()

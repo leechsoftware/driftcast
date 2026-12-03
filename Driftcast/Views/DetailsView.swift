@@ -707,7 +707,7 @@ struct FileInfoSection: View {
         let sub = PlaybackController.startingSubtitle(choices, audio: audio, added: item.extraSubtitles)
         return StreamPlanner.plan(info: info, file: item.url, profile: profile, settings: settings,
                                   audioIndex: audio?.index, subtitle: sub,
-                                  subtitleIsText: sub.map { $0.isPicture && Prefs.bool(Prefs.ocrSubtitles) && PictureSubtitleOCR.supports($0, media: item.url) } ?? false,
+                                  subtitleIsText: sub.map { $0.isPicture && PictureSubtitleOCR.supports($0, media: item.url) } ?? false,
                                   options: player.options).notes
     }
 }

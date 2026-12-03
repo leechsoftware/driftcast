@@ -9,7 +9,7 @@ your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so nearly any file plays on nearly
 any device without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.6 (build 18), released 2 December 2026. It is
+This document describes version 1.1.6 (build 19), released 2 December 2026. It is
 written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
 version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)" or "since
@@ -307,14 +307,17 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **Picture subtitles become text:** Blu-ray PGS and DVD VobSub subtitles inside an MKV, or as
   `.sup` and `.idx` files, are read with the Vision text recognizer (the vendored macSubtitleOCR
   code) the first time they are used and cached as SRT, so an HEVC film with PGS subtitles plays
-  without converting the video. This can be turned off, in which case they are drawn into the
-  picture during conversion.
+  without converting the video. One the recognizer can't read is drawn into the picture during
+  conversion instead, by itself. Until 2 December 2026 a Settings switch ("Convert picture
+  subtitles (PGS, VobSub) to text") could turn the reading off; it was taken out as unneeded.
 - Other picture subtitles (DVB, XSUB) are drawn into the picture.
-- **Subtitles come on when the audio is in another language**, unless that is turned off:
-  Settings > Subtitles has "Always turn on closed captions" and "Turn them on when the audio is
-  in another language" (on by default), in the caption language you choose (the language macOS
-  runs in, until changed). Audio the file names no language for counts as yours, so an untagged
-  English film starts without subtitles. When one is ticked, a full track in that language is
+- **Subtitles come on when the audio is in another language**, unless that is changed:
+  Settings > Subtitles has a "Turn on closed captions" menu (Always, When the audio is in
+  another language, the default, or Never; until 2 December 2026 two switches, "Always turn on
+  closed captions" and "Turn them on when the audio is in another language"), in the caption
+  language you choose (the language macOS runs in, until changed). Audio the file names no
+  language for counts as yours, so an untagged English film starts without subtitles. Unless
+  it is Never, a full track in that language is
   used, else a forced one (signs and foreign lines) in it. Until 1.1.6, "Search OpenSubtitles when the video
   has none in this language" made a video that lacked them wait a few seconds as it started
   while OpenSubtitles was asked and the best match downloaded; the switch, the search and the
@@ -615,10 +618,10 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **Audio:** preferred audio language (the Mac's language until changed); surround conversion for Apple devices (Dolby Digital
   Plus 5.1, lossless FLAC, stereo AAC); Chromecast stereo codec (AAC or Opus); pass through
   Dolby surround to Chromecast.
-- **Subtitles:** always turn on closed captions; turn them on when the audio is in another
-  language (on unless turned off); caption language (the Mac's language until changed);
+- **Subtitles:** turn on closed captions (always, when the audio is in another language, the
+  default, or never); caption language (the Mac's language until changed);
   automatically install subtitles (on unless turned off);
-  convert picture subtitles to text; subtitle size; "I don't care
+  subtitle size; "I don't care
   about subtitles".
 - Changing a conversion setting while a video plays re-plans and restarts the stream at the
   same position a second later.
@@ -670,9 +673,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
    and the chapters, from which the start of the end credits is taken.
 
 2. **Tracks are chosen.** The audio track is the first one in your preferred language (default
-   track first), else the file's default track. The subtitle is none, unless "Always turn on
-   closed captions" is set (or "when the audio is in another language", the default, and the
-   audio is tagged with a language other than yours): then a full subtitle in your language (text before
+   track first), else the file's default track. The subtitle is none, unless "Turn on closed
+   captions" is Always (or When the audio is in another language, the default, and the audio
+   is tagged with a language other than yours): then a full subtitle in your language (text before
    picture). Subtitle files next to the video and ones you attached are included.
 
 3. **A plan is made** (`StreamPlanner`) for the output device's profile:

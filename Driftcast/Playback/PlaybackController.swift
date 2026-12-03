@@ -373,9 +373,11 @@ final class PlaybackController: ObservableObject {
             case .local: profile = .apple()
             case .cast(let d): profile = .chromecast(model: d.model, capabilities: d.capabilities, settings: settings)
             }
-            // Picture subtitles become text through OCR when possible (cached after the first run).
+            // Picture subtitles become text through OCR when possible (cached after the first run),
+            // always since 2026-12-02: the Settings switch for it was taken out at the user's word,
+            // since a subtitle OCR can't read is drawn into the picture by itself anyway.
             var cues: [SubtitleCue]?
-            if let sub = subtitle, sub.isPicture, Prefs.bool(Prefs.ocrSubtitles), PictureSubtitleOCR.supports(sub, media: item.url) {
+            if let sub = subtitle, sub.isPicture, PictureSubtitleOCR.supports(sub, media: item.url) {
                 phase = .preparing("Reading subtitles with OCR… (first time only)")
                 do {
                     cues = try await PictureSubtitleOCR.shared.cues(
@@ -388,8 +390,8 @@ final class PlaybackController: ObservableObject {
                         })
                 } catch is CancellationError {
                 } catch {
-                    // Logged; the subtitle is then drawn into the picture instead, as it is
-                    // with OCR turned off.
+                    // Logged; the subtitle is then drawn into the picture instead, as one OCR
+                    // can't handle (DVB, XSUB, other containers) always is.
                     ErrorLog.record("Subtitle OCR", item.url.lastPathComponent, error: error)
                 }
                 if stale() { return }
@@ -890,7 +892,7 @@ final class PlaybackController: ObservableObject {
     /// Subtitles Again" has to work on. Asked every time a menu is drawn, so it goes by what
     /// is already known and never looks at a disk.
     var canReadSubtitlesAgain: Bool {
-        guard let item = nowPlaying, let sub = subtitle, sub.isPicture, Prefs.bool(Prefs.ocrSubtitles) else { return false }
+        guard let item = nowPlaying, let sub = subtitle, sub.isPicture else { return false }
         return PictureSubtitleOCR.supports(sub, media: item.url)
     }
 

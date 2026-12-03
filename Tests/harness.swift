@@ -94,8 +94,8 @@ do {
           "added subtitles: nothing comes on by itself with \"I don't care about subtitles\"")
 }
 for key in [Prefs.subtitleLanguage, Prefs.subtitleAuto, Prefs.autoSearchSubtitles, Prefs.hideSubtitleNotices] { Prefs.defaults.removeObject(forKey: key) }
-// Defaults (the user's word, 2026-12-02): "Turn them on when the audio is in another language" is
-// on, and the caption and audio languages are the one macOS runs in. Locale.current would say "en"
+// Defaults (the user's word, 2026-12-02): "Turn on closed captions" is "When the audio is in another language",
+// and the caption and audio languages are the one macOS runs in. Locale.current would say "en"
 // on a French Mac, because the app is in English only.
 let macLanguage = Locale.preferredLanguages.first.flatMap { Locale.Language(identifier: $0).languageCode?.identifier } ?? "en"
 check(SubtitleAuto.current == .foreign, "\"when the audio is in another language\" is on by default")
