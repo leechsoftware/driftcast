@@ -727,6 +727,15 @@ final class Library: ObservableObject {
             if finished { watched.insert(newURL.path) } else if let place { progress[newURL.path] = place }
         }
         TitleOverrides.move(from: old, to: newURL)
+        // Its subtitle pick and Convert This Video, kept by path as well (2026-12-03).
+        if let pick = subtitlePicks.removeValue(forKey: old.path), subtitlePicks[newURL.path] == nil {
+            subtitlePicks[newURL.path] = pick
+        }
+        if convertedByHand.remove(old.path) != nil { convertedByHand.insert(newURL.path) }
+        let oldPrefix = old.path + "\n"
+        convertedAfterFailure = Set(convertedAfterFailure.map {
+            $0.hasPrefix(oldPrefix) ? newURL.path + "\n" + $0.dropFirst(oldPrefix.count) : $0
+        })
         undoManager?.removeAllActions(withTarget: self)
         objectWillChange.send()   // a name given to the file is read as rows draw
         save()
@@ -759,7 +768,11 @@ final class Library: ObservableObject {
         for path in gone {
             progress.removeValue(forKey: path)
             watched.remove(path)
+            // A file put at the same path later doesn't take on this one's settings.
+            subtitlePicks.removeValue(forKey: path)
+            convertedByHand.remove(path)
         }
+        convertedAfterFailure = convertedAfterFailure.filter { key in !gone.contains { key.hasPrefix($0 + "\n") } }
         // The files are in the Trash, which Edit > Undo here can't bring back; the steps
         // before are forgotten too, since undoing one would list the trashed files again.
         undoManager?.removeAllActions(withTarget: self)
@@ -1022,6 +1035,13 @@ final class Library: ObservableObject {
     func rememberSubtitlePick(_ id: String, for url: URL) {
         guard subtitlePicks[url.path] != id else { return }
         subtitlePicks[url.path] = id
+        save()
+    }
+
+    /// The pick is forgotten, so the rules decide again: for a subtitle file added to a video
+    /// that isn't playing, which comes on when it next starts (2026-12-03).
+    func forgetSubtitlePick(for url: URL) {
+        guard subtitlePicks.removeValue(forKey: url.path) != nil else { return }
         save()
     }
 

@@ -35,6 +35,18 @@ struct TargetStatus {
     var muted: Bool?
     /// The device connection dropped and is being remade; `reconnected` or `error` follows.
     var reconnecting = false
+    /// With `error`: the device refused the video itself (a format or codec it can't decode),
+    /// where converting may help. Not set for a lost connection, a stop from elsewhere or a
+    /// stream it couldn't fetch, which converting can't fix (2026-12-03).
+    var cantPlay = false
+}
+
+/// A load the device refused because it can't play the video itself (its format or codec),
+/// not because it couldn't reach it, lost its connection or was stopped from elsewhere: the
+/// one failure a converted retry is made for (`PlaybackController.retryConverted`).
+struct CantPlayError: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
 }
 
 /// A device that plays a URL: AVPlayer (this Mac / AirPlay) or a Chromecast.

@@ -105,9 +105,19 @@ final class PlaybackController: ObservableObject {
     /// The video window was closed while the video was still loading on this Mac: it comes up
     /// paused when it is ready, and the window isn't opened again for it.
     private var pauseWhenLoaded = false
-    /// When the device took the current load: a failure soon after it, with the video sent
-    /// untouched, is taken as the device not playing the file, and it is tried again converted.
-    private var loadedAt: Date?
+    /// When the device took the current load, on the uptime clock (which a change of the Mac's
+    /// clock doesn't move): the device refusing the video soon after, sent untouched, has it
+    /// tried again converted.
+    private var loadedAt: TimeInterval?
+    /// The screen the current load went to (`screenKey` then): a failure is kept for that
+    /// screen, though AirPlay may have dropped by the time it is reported.
+    private var loadScreen: String?
+    /// The current load was asked to come up paused, so a converted retry does too.
+    private var loadPaused = false
+    /// A video being tried converted after the device refused it untouched (`Library.conversionKey`):
+    /// converted for this try only, and kept in the library once it plays. When the converted
+    /// try fails as well, converting didn't help and nothing is kept (2026-12-03).
+    private var convertingOnTrial: String?
     /// A video marked watched or unwatched by hand while it plays. The mark is the last word:
     /// where the video had got to isn't saved over it five seconds later.
     private var progressSetByHand: URL?
@@ -340,6 +350,10 @@ final class PlaybackController: ObservableObject {
         // not playing the file, which converting can fix.
         var loadSent = false
         loadedAt = nil
+        loadScreen = screenKey
+        loadPaused = paused
+        // A converted try belongs to its video and screen; another load ends it unkept.
+        if let trial = convertingOnTrial, trial != Library.conversionKey(item.url, screen: screenKey) { convertingOnTrial = nil }
 
         func stale() -> Bool {
             guard token != loadToken else { return false }
@@ -365,11 +379,8 @@ final class PlaybackController: ObservableObject {
                 switch startSubtitle {
                 case .automatic:
                     // What was picked by hand for this video last time, else the rules.
-                    if let picked = Self.rememberedSubtitle(library.subtitlePick(for: item.url), in: subtitleChoices) {
-                        subtitle = picked
-                    } else {
-                        subtitle = automatic
-                    }
+                    subtitle = Self.openingSubtitle(subtitleChoices, audio: audio, added: item.extraSubtitles,
+                                                    pick: library.subtitlePick(for: item.url))
                 case .off:
                     subtitle = nil
                     library.rememberSubtitlePick(Library.subtitleOff, for: item.url)
@@ -384,17 +395,9 @@ final class PlaybackController: ObservableObject {
                 // lookup with "Automatically install subtitles" finds them without the wait.
             }
 
-            let base = EncoderSettings.current()
-            plannedSettings = base
-            // Converted whatever the device could play when Convert This Video is on, or when the
-            // video failed to start untouched on this screen before.
-            var settings = base
-            settings.forceTranscode = library.convertsVideo(item.url, on: screenKey)
-            let profile: DeviceProfile
-            switch output {
-            case .local: profile = .apple()
-            case .cast(let d): profile = .chromecast(model: d.model, capabilities: d.capabilities, settings: settings)
-            }
+            plannedSettings = EncoderSettings.current()
+            let settings = encoderSettings(for: item)
+            let profile = deviceProfile(settings)
             // Picture subtitles become text through OCR when possible (cached after the first run),
             // always since 2026-12-02: the Settings switch for it was taken out at the user's word,
             // since a subtitle OCR can't read is drawn into the picture by itself anyway.
@@ -558,7 +561,7 @@ final class PlaybackController: ObservableObject {
             loadSent = true
             try await target.load(request)
             if stale() { return }
-            loadedAt = Date()
+            loadedAt = ProcessInfo.processInfo.systemUptime
             phase = .buffering
             // A video picked or reached in the playlist, not one reloaded after a seek or a
             // change of screen.
@@ -589,17 +592,18 @@ final class PlaybackController: ObservableObject {
             // Nothing is being served any more: the Mac may sleep again.
             if session == nil { setStreaming(false) }
             ErrorLog.record("Playback", "\(item.url.lastPathComponent) on \(outputName)", error: error)
-            // The device was asked and wouldn't play it: tried again converted, once. Not when it
-            // never fetched the stream (a network or firewall matter, which converting can't fix).
-            var unreachable = false
-            if case CastError.unreachable = error { unreachable = true }
-            if loadSent, !unreachable, retryConverted(item, after: error.localizedDescription) { return }
+            // The device was asked and refused the video itself (its format or codec): tried
+            // again converted, once. Not when it couldn't reach the stream, lost its connection
+            // or was stopped from elsewhere, which converting can't fix (2026-12-03).
+            if loadSent, error is CantPlayError,
+               retryConverted(item, after: error.localizedDescription, paused: loadPaused, windowClosed: pauseWhenLoaded) { return }
+            convertingOnTrial = nil   // a converted try that failed as well is not kept
             phase = .failed(error.localizedDescription)
         }
     }
 
-    /// The screen a conversion learned from a failure is kept for: this Mac, the AirPlay
-    /// device it plays to, or a Chromecast by its id.
+    /// The screen a conversion learned from a failure is kept for: this Mac, AirPlay, or a
+    /// Chromecast by its id. AirPlay devices share one: macOS doesn't say which one is in use.
     var screenKey: String {
         switch output {
         case .local: return isAirPlaying ? "airplay" : "mac"
@@ -616,25 +620,62 @@ final class PlaybackController: ObservableObject {
         !alreadyConverted && plan.video != nil && !plan.isAudioOnly && !plan.isTranscodingVideo
     }
 
-    /// A video sent untouched that the device wouldn't play: started again converted, and
-    /// converted on this screen from then on (the user's go-ahead, 2026-12-02). False when it
-    /// isn't worth it, so the failure is shown.
-    private func retryConverted(_ item: MediaItem, after problem: String) -> Bool {
-        guard nowPlaying?.id == item.id, let plan,
-              Self.shouldRetryConverted(plan, alreadyConverted: library.convertsVideo(item.url, on: screenKey)) else { return false }
-        library.rememberConversionAfterFailure(item.url, on: screenKey)
+    /// A video sent untouched that the device refused: started again converted (the user's
+    /// go-ahead, 2026-12-02), paused if it was to come up paused, and converted on that screen
+    /// from then on once the converted try plays (2026-12-03). False when it isn't worth it, so
+    /// the failure is shown.
+    private func retryConverted(_ item: MediaItem, after problem: String, paused: Bool, windowClosed: Bool) -> Bool {
+        let screen = loadScreen ?? screenKey
+        let key = Library.conversionKey(item.url, screen: screen)
+        guard nowPlaying?.id == item.id, let plan, convertingOnTrial != key,
+              Self.shouldRetryConverted(plan, alreadyConverted: library.convertsVideo(item.url, on: screen)) else { return false }
+        convertingOnTrial = key
         ErrorLog.record("Playback", "\(item.url.lastPathComponent) didn't play untouched on \(outputName) (\(problem)); trying it converted")
-        start(item, at: position, fresh: false)
+        start(item, at: position, fresh: false, paused: paused)
+        // start() clears this: a video whose window was closed while it loaded still comes up
+        // paused, with no window.
+        if windowClosed { pauseWhenLoaded = true }
         return true
+    }
+
+    /// The conversion settings a video is planned with on the screen in use: Settings', and
+    /// converted whatever the device plays when Convert This Video is on, when it failed
+    /// untouched on this screen before, or while it is tried converted. The player and the
+    /// details panel's preview both use it.
+    func encoderSettings(for item: MediaItem) -> EncoderSettings {
+        var settings = EncoderSettings.current()
+        settings.forceTranscode = library.convertsVideo(item.url, on: screenKey)
+            || convertingOnTrial == Library.conversionKey(item.url, screen: screenKey)
+        return settings
+    }
+
+    /// What the screen in use can play.
+    func deviceProfile(_ settings: EncoderSettings) -> DeviceProfile {
+        switch output {
+        case .local: return .apple()
+        case .cast(let d): return .chromecast(model: d.model, capabilities: d.capabilities, settings: settings)
+        }
     }
 
     /// Convert This Video, as its menu items show it: on for this screen.
     func convertsVideo(_ item: MediaItem) -> Bool { library.convertsVideo(item.url, on: screenKey) }
 
-    /// Convert This Video turned on or off; the video playing is loaded again where it was.
+    /// Convert This Video turned on or off. The video playing (by its file: the same one may be
+    /// listed in another playlist) is loaded again where it was, when that changes what is sent.
     func setConverts(_ on: Bool, for item: MediaItem) {
         library.setConverts(on, item.url)
-        if nowPlaying?.id == item.id { reload() }
+        // The Playback menu's checkmark reads the library through the player.
+        objectWillChange.send()
+        guard let playing = nowPlaying, playing.url == item.url, let plan else { return }
+        if Self.conversionChanges(plan, on: on) { reload() }
+    }
+
+    /// Whether turning Convert This Video on or off changes what is sent: not for sound alone,
+    /// not turned on for a picture converted anyway, and not turned off for one converted for
+    /// a reason of its own (2026-12-03).
+    nonisolated static func conversionChanges(_ plan: StreamPlan, on: Bool) -> Bool {
+        guard plan.video != nil, !plan.isAudioOnly else { return false }
+        return on ? !plan.isTranscodingVideo : plan.convertedOnlyOnRequest
     }
 
     private func teardownSession() {
@@ -669,9 +710,12 @@ final class PlaybackController: ObservableObject {
         if case .preparing = phase { return }
         if let e = s.error {
             ErrorLog.record("Playback", "\(nowPlaying?.url.lastPathComponent ?? "?") on \(outputName): \(e)")
-            // Soon after the device took a video sent untouched: tried again converted, once.
-            if let item = nowPlaying, let at = loadedAt, Date().timeIntervalSince(at) < Self.untouchedFailureWindow,
-               retryConverted(item, after: e) { return }
+            // Soon after the device took a video sent untouched, refusing the video itself (not a
+            // stop from elsewhere or a lost connection): tried again converted, once.
+            if s.cantPlay, let item = nowPlaying, let at = loadedAt,
+               ProcessInfo.processInfo.systemUptime - at < Self.untouchedFailureWindow,
+               retryConverted(item, after: e, paused: phase == .paused, windowClosed: false) { return }
+            convertingOnTrial = nil   // a converted try that failed as well is not kept
             phase = .failed(e)
             setStreaming(false)   // a failed video doesn't keep the Mac awake
             return
@@ -684,6 +728,13 @@ final class PlaybackController: ObservableObject {
         // reporting "paused" twice a second with a failed video, which put "Paused" over the
         // message.
         if case .failed = phase { return }
+        // The converted try plays: the video is converted on that screen from now on.
+        if s.state == .playing, let trial = convertingOnTrial, let item = nowPlaying,
+           let screen = loadScreen, trial == Library.conversionKey(item.url, screen: screen) {
+            convertingOnTrial = nil
+            library.rememberConversionAfterFailure(item.url, on: screen)
+            ErrorLog.record("Playback", "\(item.url.lastPathComponent) plays converted on \(outputName); converted there from now on")
+        }
         if let t = s.time, !isScrubbing {
             position = min(max(0, session.fileTime(forDeviceTime: t)), max(duration, 0))
         }
@@ -993,7 +1044,12 @@ final class PlaybackController: ObservableObject {
         guard let item = item ?? nowPlaying else { return }
         library.attachSubtitle(url, toFile: item.url)
         if infoItem?.url == item.url, infoItem?.extraSubtitles.contains(url) == false { infoItem?.extraSubtitles.append(url) }
-        guard nowPlaying?.url == item.url else { return }
+        guard nowPlaying?.url == item.url else {
+            // It comes on when the video next starts (`startingSubtitle`), over a pick made
+            // before it was added, such as Off (2026-12-03).
+            library.forgetSubtitlePick(for: item.url)
+            return
+        }
         if nowPlaying?.extraSubtitles.contains(url) == false { nowPlaying?.extraSubtitles.append(url) }
         let choice = SubtitleChoice.external(url)
         if !subtitleChoices.contains(choice) { subtitleChoices.append(choice) }
@@ -1173,15 +1229,6 @@ final class PlaybackController: ObservableObject {
         }
     }
 
-    /// What comes on as a video starts by itself: a subtitle file the person added to it ("Add
-    /// now!", Add Them, Add Subtitle File…), since adding it says they want it; of several, the
-    /// last one added in the Settings language ("if there is the correct subtitle language
-    /// according to settings, that's the one"), else the last one added. Without one, what
-    /// Settings' rules pick (`preferredSubtitle`). An episode in English with the rule "when the
-    /// audio is in another language" started with its just-added English subtitles off, and the
-    /// details panel said "Off" (the user's report, 2026-11-29). Not with "I don't care about
-    /// subtitles", under which nothing comes on by itself. Files installed by themselves
-    /// ("Automatically install subtitles") count the same: installed, they are on.
     /// The subtitle picked by hand for a video last time, when it can still be had: `.some(nil)`
     /// for Off, `.some(choice)` for a track or file still among `choices`, nil when there is no
     /// pick or it is gone (a file taken off), so the rules decide. Nothing comes on by itself
@@ -1193,6 +1240,24 @@ final class PlaybackController: ObservableObject {
         return .some(choice)
     }
 
+    /// The subtitle a video starts with: the one picked by hand for it last time when it can
+    /// still be had, else the rules (`startingSubtitle`). The player and the details panel both
+    /// use it, so the panel says what Play will do (2026-12-03).
+    nonisolated static func openingSubtitle(_ choices: [SubtitleChoice], audio: MediaInfo.Audio?, added: [URL],
+                                            pick: String?) -> SubtitleChoice? {
+        if let picked = rememberedSubtitle(pick, in: choices) { return picked }
+        return startingSubtitle(choices, audio: audio, added: added)
+    }
+
+    /// What comes on as a video starts by itself: a subtitle file the person added to it ("Add
+    /// now!", Add Them, Add Subtitle File…), since adding it says they want it; of several, the
+    /// last one added in the Settings language ("if there is the correct subtitle language
+    /// according to settings, that's the one"), else the last one added. Without one, what
+    /// Settings' rules pick (`preferredSubtitle`). An episode in English with the rule "when the
+    /// audio is in another language" started with its just-added English subtitles off, and the
+    /// details panel said "Off" (the user's report, 2026-11-29). Not with "I don't care about
+    /// subtitles", under which nothing comes on by itself. Files installed by themselves
+    /// ("Automatically install subtitles") count the same: installed, they are on.
     nonisolated static func startingSubtitle(_ choices: [SubtitleChoice], audio: MediaInfo.Audio?, added: [URL]) -> SubtitleChoice? {
         if !Prefs.bool(Prefs.hideSubtitleNotices) {
             let attached = added.map(SubtitleChoice.external).filter(choices.contains)

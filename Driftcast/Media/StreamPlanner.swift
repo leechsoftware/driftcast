@@ -159,6 +159,9 @@ struct StreamPlan: Sendable {
     var sourceBitRate: Int?
     /// Where the file's own clock starts (see `MediaInfo.startTime`).
     var sourceStartTime: Double = 0
+    /// The picture is converted only because the video is set to be converted (Convert This
+    /// Video, or after it failed untouched); without that it would be sent as it is.
+    var convertedOnlyOnRequest = false
 
     /// The video is dropped (speakers and speaker groups).
     var isAudioOnly: Bool {
@@ -397,6 +400,7 @@ enum StreamPlanner {
 
         // Video
         var videoAction: StreamPlan.VideoAction = .none
+        var convertedOnlyOnRequest = false
         if profile.audioOnly {
             if info.video != nil { notes.append("Video: not sent, this device plays audio only") }
         } else if let v = info.video {
@@ -418,6 +422,7 @@ enum StreamPlanner {
             // AVPlayer turns the picture itself; a Chromecast shows it sideways.
             if v.rotation != 0 && profile.family == .chromecast { reasons.append("rotated \(v.rotation)°") }
             if let burn { reasons.append("drawing in \(burn.label) subtitles") }
+            convertedOnlyOnRequest = settings.forceTranscode && reasons.count == 1
 
             if reasons.isEmpty {
                 videoAction = .copy
@@ -503,6 +508,7 @@ enum StreamPlanner {
         }
         var result = plan
         result.notes.insert(headline, at: 0)
+        result.convertedOnlyOnRequest = convertedOnlyOnRequest
         return result
     }
 }

@@ -122,6 +122,14 @@ Prefs.defaults.set(true, forKey: Prefs.hideSubtitleNotices)
 check(PlaybackController.rememberedSubtitle(summaryChoices[1].id, in: summaryChoices) == nil,
       "don't care about subtitles: a pick doesn't turn one on")
 Prefs.defaults.removeObject(forKey: Prefs.hideSubtitleNotices)
+// The subtitle a video starts with, worked out the same way by the player and the details
+// panel, so the panel says what Play will do (2026-12-03).
+check(PlaybackController.openingSubtitle(summaryChoices, audio: nil, added: [], pick: Library.subtitleOff) == nil,
+      "a video whose subtitles were turned Off starts Off, and the details panel says so")
+check(PlaybackController.openingSubtitle(summaryChoices, audio: nil, added: [], pick: summaryChoices[1].id) == summaryChoices[1],
+      "a video starts with the subtitle picked for it")
+check(PlaybackController.openingSubtitle(summaryChoices, audio: nil, added: [], pick: nil)
+      == PlaybackController.startingSubtitle(summaryChoices, audio: nil, added: []), "with no pick, the rules decide")
 // "Automatically install subtitles" is on until it is turned off (the user's request, 2026-12-01).
 check(Prefs.bool(Prefs.autoInstallSubtitles), "Settings: subtitles found online that match are installed by themselves unless turned off")
 
@@ -149,6 +157,26 @@ check(forcedPlan.isTranscodingVideo && forcedPlan.notes.joined(separator: " ").c
 Prefs.defaults.set(true, forKey: Prefs.forceTranscode)
 check(!EncoderSettings.current().forceTranscode, "the old \"Always convert video\" setting no longer converts everything")
 Prefs.defaults.removeObject(forKey: Prefs.forceTranscode)
+// Convert This Video reloads the playing video only when that changes what is sent (2026-12-03).
+check(forcedPlan.convertedOnlyOnRequest && !castPlan.convertedOnlyOnRequest && !mp4Plan.convertedOnlyOnRequest,
+      "a plan says when its picture is converted only because the video is set to be")
+check(PlaybackController.conversionChanges(mp4Plan, on: true), "turning Convert This Video on for a video sent untouched reloads it")
+check(!PlaybackController.conversionChanges(castPlan, on: true), "not for one whose picture is converted anyway")
+check(PlaybackController.conversionChanges(forcedPlan, on: false), "turning it off for a video converted only on request reloads it")
+check(!PlaybackController.conversionChanges(castPlan, on: false), "not for one converted for a reason of its own")
+// Only a device refusing the video itself is tried again converted (2026-12-03): not a stop
+// from elsewhere, a lost connection or a stream it couldn't fetch.
+check(CastTarget.isMediaFailure(code: 102) && CastTarget.isMediaFailure(code: 104) && CastTarget.isMediaFailure(code: 905)
+      && CastTarget.isMediaFailure(code: nil), "a Chromecast decode or format error counts as not playing the video")
+check(!CastTarget.isMediaFailure(code: 103) && !CastTarget.isMediaFailure(code: 301) && !CastTarget.isMediaFailure(code: 904)
+      && !CastTarget.isMediaFailure(code: 600), "a Chromecast network, interrupted-load or subtitle error doesn't")
+let decodeError = NSError(domain: AVFoundationErrorDomain, code: AVError.Code.decoderNotFound.rawValue)
+check(AVPlayerTarget.isMediaFailure(decodeError)
+      && AVPlayerTarget.isMediaFailure(NSError(domain: AVFoundationErrorDomain, code: AVError.Code.unknown.rawValue,
+                                               userInfo: [NSUnderlyingErrorKey: decodeError])),
+      "AVFoundation's decoder errors count, wrapped or not")
+check(!AVPlayerTarget.isMediaFailure(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost))
+      && !AVPlayerTarget.isMediaFailure(nil), "a stream AVPlayer couldn't fetch doesn't")
 
 // Direct play over HTTP with ranges
 let direct = StreamSession(plan: mp4Plan, source: mp4, duration: mp4Info.duration, grid: nil, cues: nil)
@@ -848,6 +876,9 @@ do {
         lib.rememberSubtitlePick(Library.subtitleOff, for: file)
         lib.saveNow()
         check(Library().subtitlePick(for: file) == Library.subtitleOff, "Off picked by hand is saved for its video too")
+        lib.forgetSubtitlePick(for: file)
+        lib.saveNow()
+        check(Library().subtitlePick(for: file) == nil, "a forgotten pick leaves the rules to decide (a file added while it isn't playing)")
     }
 
     // Convert This Video, and conversion learned from a failure untouched, per screen (2026-12-02).
@@ -865,6 +896,27 @@ do {
         lib.setConverts(false, file)
         check(!lib.convertsVideo(file, on: "mac") && !lib.convertsVideo(file, on: "cast:abc"),
               "turning Convert This Video off sends it untouched again everywhere")
+        lib.saveNow()
+    }
+
+    // Locate… takes a video's subtitle pick and Convert This Video to its new path; trashing the
+    // file forgets them, so a file later put at that path doesn't take them on (2026-12-03).
+    do {
+        let old = URL(fileURLWithPath: "/tmp/harness-locate-old.mkv")
+        let new = URL(fileURLWithPath: "/tmp/harness-locate-new.mkv")
+        lib.rememberSubtitlePick(Library.subtitleOff, for: old)
+        lib.setConverts(true, old)
+        lib.rememberConversionAfterFailure(old, on: "cast:abc")
+        lib.relocate(MediaItem(url: old), to: new)
+        check(lib.subtitlePick(for: new) == Library.subtitleOff && lib.subtitlePick(for: old) == nil,
+              "Locate… moves the subtitle pick to the new path")
+        check(lib.convertedByHand.contains(new.path) && !lib.convertedByHand.contains(old.path)
+              && lib.convertedAfterFailure.contains(Library.conversionKey(new, screen: "cast:abc"))
+              && !lib.convertedAfterFailure.contains(Library.conversionKey(old, screen: "cast:abc")),
+              "Locate… moves Convert This Video and the screens the video failed on")
+        _ = lib.deleteFiles([new], trash: { _ in })
+        check(lib.subtitlePick(for: new) == nil && !lib.convertsVideo(new, on: "cast:abc") && !lib.convertsVideo(new, on: "mac"),
+              "a trashed file's subtitle pick and conversion are forgotten")
         lib.saveNow()
     }
 

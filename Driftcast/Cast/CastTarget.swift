@@ -436,6 +436,7 @@ final class CastTarget: PlaybackTarget {
             case "ERROR":
                 let code = (s["extendedStatus"] as? [String: Any])?["detailedErrorCode"] ?? ""
                 status.error = "The Chromecast stopped with a playback error \(code)".trimmingCharacters(in: .whitespaces)
+                status.cantPlay = Self.isMediaFailure(code: code as? Int)
             case "CANCELLED", "INTERRUPTED":
                 // Stopped by voice ("Hey Google, stop") or from another sender, or replaced by
                 // another sender's LOAD. Our own Stop and LOAD let go of the session first, so
@@ -546,6 +547,10 @@ final class CastTarget: PlaybackTarget {
             // nothing at all (not even the poster), it never reached it: usually the firewall.
             if type == "LOAD_FAILED", Self.nothingFetched(since: sentAt) { throw CastError.unreachable }
             let detail = (resp["detailedErrorCode"] as? Int).map { "error \($0)" } ?? (resp["reason"] as? String) ?? type
+            // The player fetched the stream and gave up on the video itself: converting may help.
+            if type == "LOAD_FAILED", Self.isMediaFailure(code: resp["detailedErrorCode"] as? Int) {
+                throw CantPlayError(message: CastError.loadFailed(detail).localizedDescription)
+            }
             throw CastError.loadFailed(detail)
         }
         // The answer to our LOAD names the media session it started: ours from now on.
@@ -678,5 +683,20 @@ private final class ResumeOnce: @unchecked Sendable {
         if done { return false }
         done = true
         return true
+    }
+}
+
+extension CastTarget {
+    /// Whether a Cast player error is about the video itself (a codec it can't decode, a
+    /// format or playlist it can't read), which converting may fix, and not about fetching it
+    /// or the session (2026-12-03). The codes are the Web Receiver's DetailedErrorCode: 100
+    /// unknown media error, 102 decode, 104 source not supported, 110 source buffer, 316 a
+    /// segment that wouldn't parse, 400s a playlist it couldn't read, 500 segment, 905 load
+    /// failed, 906 media error message, 999 generic. Network ones (103, 300s), a load
+    /// interrupted by another (904) and a subtitle track (600) are not. With no code the
+    /// player gave no reason, and the video is suspected.
+    nonisolated static func isMediaFailure(code: Int?) -> Bool {
+        guard let code else { return true }
+        return [100, 102, 104, 110, 316, 500, 905, 906, 999].contains(code) || (400..<500).contains(code)
     }
 }

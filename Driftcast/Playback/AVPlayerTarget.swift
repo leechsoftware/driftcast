@@ -95,7 +95,8 @@ final class AVPlayerTarget: PlaybackTarget {
             Self.log.info("item status \(item.status.rawValue) \(String(describing: item.error), privacy: .public)")
             guard item.status == .failed else { return }
             let message = Self.describe(item)
-            DispatchQueue.main.async { self?.onStatus?(TargetStatus(state: .idle, error: message)) }
+            let cantPlay = Self.isMediaFailure(item.error)
+            DispatchQueue.main.async { self?.onStatus?(TargetStatus(state: .idle, error: message, cantPlay: cantPlay)) }
         }
         endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.onStatus?(TargetStatus(state: .idle, finished: true)) }
@@ -103,9 +104,10 @@ final class AVPlayerTarget: PlaybackTarget {
         // A video that stops part-way (the stream ended, the file's disk went away) was only
         // written to the system log: the picture froze and the bar went on saying "Playing".
         failObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self] note in
-            let reason = (note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError)?.localizedDescription
+            let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
             MainActor.assumeIsolated {
-                self?.onStatus?(TargetStatus(state: .idle, error: reason ?? "The video stopped before its end."))
+                self?.onStatus?(TargetStatus(state: .idle, error: error?.localizedDescription ?? "The video stopped before its end.",
+                                             cantPlay: Self.isMediaFailure(error)))
             }
         }
         player.replaceCurrentItem(with: item)
@@ -117,7 +119,12 @@ final class AVPlayerTarget: PlaybackTarget {
         // Another video was loaded, or Stop pressed, while this one was being read: it is not
         // this one's place to seek and start the player.
         guard player.currentItem === item else { throw CancellationError() }
-        if item.status == .failed { throw NSError(domain: "Driftcast", code: 1, userInfo: [NSLocalizedDescriptionKey: Self.describe(item)]) }
+        if item.status == .failed {
+            // Refused for its format or codec (here, or by the AirPlay device), which converting
+            // may fix; anything else (a stream it couldn't fetch) is an ordinary failure.
+            if Self.isMediaFailure(item.error) { throw CantPlayError(message: Self.describe(item)) }
+            throw NSError(domain: "Driftcast", code: 1, userInfo: [NSLocalizedDescriptionKey: Self.describe(item)])
+        }
 
         if r.startTime > 0.5 {
             await player.seek(to: CMTime(seconds: r.startTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .positiveInfinity)
@@ -128,6 +135,19 @@ final class AVPlayerTarget: PlaybackTarget {
         }
         guard player.currentItem === item else { throw CancellationError() }
         if r.startPaused { player.pause() } else { player.play() }
+    }
+
+    /// Whether AVFoundation refused the video itself: a format or codec it, or the AirPlay
+    /// device, can't play, which converting may fix (2026-12-03). Not a stream it couldn't
+    /// fetch or a file that went away. An error that wraps another is judged by the one inside.
+    nonisolated static func isMediaFailure(_ error: Error?) -> Bool {
+        guard let error = error as NSError? else { return false }
+        let media: [AVError.Code] = [.decodeFailed, .decoderNotFound, .fileFormatNotRecognized, .failedToParse,
+                                     .operationNotSupportedForAsset, .incompatibleAsset, .invalidSourceMedia,
+                                     .undecodableMediaData, .noCompatibleAlternatesForExternalDisplay]
+        if error.domain == AVFoundationErrorDomain, media.map(\.rawValue).contains(error.code) { return true }
+        if let inner = error.userInfo[NSUnderlyingErrorKey] as? Error { return isMediaFailure(inner) }
+        return false
     }
 
     private nonisolated static func describe(_ item: AVPlayerItem) -> String {

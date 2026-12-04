@@ -697,15 +697,11 @@ struct FileInfoSection: View {
     }
 
     private func planNotes(_ info: MediaInfo) -> [String] {
-        var settings = EncoderSettings.current()
-        settings.forceTranscode = player.convertsVideo(item)
-        let profile: DeviceProfile
-        switch player.output {
-        case .local: profile = .apple()
-        case .cast(let d): profile = .chromecast(model: d.model, capabilities: d.capabilities, settings: settings)
-        }
+        let settings = player.encoderSettings(for: item)
+        let profile = player.deviceProfile(settings)
         let audio = PlaybackController.preferredAudio(info)
-        let sub = PlaybackController.startingSubtitle(choices, audio: audio, added: item.extraSubtitles)
+        let sub = PlaybackController.openingSubtitle(choices, audio: audio, added: item.extraSubtitles,
+                                                     pick: library.subtitlePick(for: item.url))
         return StreamPlanner.plan(info: info, file: item.url, profile: profile, settings: settings,
                                   audioIndex: audio?.index, subtitle: sub,
                                   subtitleIsText: sub.map { $0.isPicture && PictureSubtitleOCR.supports($0, media: item.url) } ?? false,
@@ -747,7 +743,8 @@ struct SubtitleSection: View {
         // By the sound track it would start with. With none given, every video's sound
         // counted as foreign, and the panel said captions would come on for films in the
         // Settings language, where they don't.
-        return PlaybackController.startingSubtitle(choices, audio: audio, added: item.extraSubtitles)
+        return PlaybackController.openingSubtitle(choices, audio: audio, added: item.extraSubtitles,
+                                                  pick: library.subtitlePick(for: item.url))
     }
     private var shown: SubtitleChoice? { userPicked ? pick : active }
 

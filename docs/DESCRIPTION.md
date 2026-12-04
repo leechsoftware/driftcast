@@ -9,7 +9,7 @@ your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so nearly any file plays on nearly
 any device without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.6 (build 20), released 2 December 2026. It is
+This document describes version 1.1.6 (build 21), released 2 December 2026. It is
 written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
 version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)" or "since
@@ -115,9 +115,15 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **Convert This Video** (in a video's right-click menu and the Playback menu) converts one
   video whatever the device says it can play, for a black picture or stutter the device
   doesn't report; it is remembered for that video. A video sent untouched that the device
-  won't start (it refuses the load, or reports an error within 30 seconds) is started again
-  converted by itself, once, and converted on that screen (this Mac, AirPlay, or that
-  Chromecast) from then on; turning Convert This Video off forgets that too. Both replaced
+  won't start because it can't play the video itself (it refuses the load for its format or
+  codec, or reports a decoding error within 30 seconds) is started again converted by itself,
+  once, paused if it was to come up paused. Once the converted copy plays, the video is
+  converted on that screen (this Mac, AirPlay, which macOS doesn't tell apart by device, or
+  that Chromecast) from then on; when it fails as well, nothing is kept. A stop from another
+  device or by voice, a lost connection and a stream the device couldn't reach are not
+  retried (since 3 December 2026; build 20 retried every early failure and kept the
+  conversion at once). Turning Convert This Video off forgets that too, and switching it
+  reloads the playing video only when that changes what is sent. Both replaced
   the Settings switch "Always convert video" (until 2 December 2026), which converted every
   video.
 
@@ -326,7 +332,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   language you choose (the language macOS runs in, until changed). Audio the file names no
   language for counts as yours, so an untagged English film starts without subtitles. A
   subtitle you pick for a video yourself (Off included) is remembered for it, so it starts
-  that way the next time it plays (since 1.1.6 build 20; before, the rules chose again). Unless
+  that way the next time it plays (since 1.1.6 build 20; before, the rules chose again), and
+  the details panel shows what it will start with. A subtitle file added to a video that
+  isn't playing comes on when it next starts, over an earlier pick such as Off. Unless
   it is Never, a full track in that language is
   used, else a forced one (signs and foreign lines) in it. Until 1.1.6, "Search OpenSubtitles when the video
   has none in this language" made a video that lacked them wait a few seconds as it started
@@ -532,7 +540,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **Missing videos** (new in 1.1.3): a video whose file is gone says so in its row, checked
   off the main thread so a disk that has stopped answering can't freeze the list, and again
   when Driftcast comes to the front. Right-click > Locate… points one at its file's new
-  place, keeping its name, subtitles and place in the list (Locate… itself can't be undone,
+  place, keeping its name, subtitles, subtitle pick, Convert This Video and place in the list
+  (Locate… itself can't be undone,
   and the steps before it are forgotten); Remove Missing Videos clears the ones that are
   gone. A video on a disk that is only unplugged is not counted as gone.
 - **Playlists can be reordered** (new in 1.1.3) by dragging them in the sidebar.

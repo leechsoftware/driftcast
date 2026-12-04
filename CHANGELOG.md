@@ -19,6 +19,12 @@ earlier versions are on the [releases page](https://github.com/leechsoftware/dri
 - **The OMDb key field is gone** from Settings; film ratings come from Wikidata.
 - **The privacy notes, README and descriptions** match all of this.
 
+### Fixes
+
+- **Videos the TV can't play** are retried converted, but no longer when playback was stopped or the connection dropped.
+- **A subtitle file you add** to a video now comes on the next time it plays, and the details panel shows the subtitle a video will start with.
+- **Locate…** keeps a video's subtitle choice and Convert This Video.
+
 ## 1.1.5 (26 November 2026)
 
 ### Fixes
