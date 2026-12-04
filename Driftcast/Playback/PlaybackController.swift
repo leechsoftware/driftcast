@@ -66,13 +66,25 @@ final class PlaybackController: ObservableObject {
     @Published private(set) var subtitleChoices: [SubtitleChoice] = []
     @Published private(set) var subtitle: SubtitleChoice?
     @Published private(set) var options = PlaybackOptions()
+    /// The screen (`screenKey`) whose saved audio adjustments `options` holds: they are kept
+    /// for each screen and taken up when a video next loads there (2026-12-04).
+    private var optionsKey: String?
+    /// Set once an output is picked by hand, the remembered Chromecast is put back, or a video
+    /// plays, so the Chromecast picked last time is only chosen again at the start (2026-12-04).
+    private var outputSettled = false
     @Published private(set) var isAirPlaying = false
     /// Set when an AirPlay TV has connected but never asks this Mac for the video.
     @Published private(set) var airPlayProblem: String?
     /// The poster or a frame of what's playing, behind the watermark while casting.
     @Published private(set) var artwork: NSImage?
     /// Incremented when local playback starts so the UI opens the video window.
-    @Published private(set) var videoWindowRequest = 0
+    @Published private(set) var videoWindowRequest = 0 {
+        didSet { videoWindowShut = false }
+    }
+    /// The user closed the video window, and it hasn't been asked to open since. Read together
+    /// with `videoWindowIsOpen` (the Window menu can open it too): a window asked for a moment
+    /// ago may not be on the screen yet.
+    private var videoWindowShut = false
     var isScrubbing = false
     /// What the TV's pause and seek panel shows for the video playing (`MediaItem.tvLines`).
     private var tvLines: (title: String, subtitle: String?)?
@@ -105,6 +117,9 @@ final class PlaybackController: ObservableObject {
     /// The video window was closed while the video was still loading on this Mac: it comes up
     /// paused when it is ready, and the window isn't opened again for it.
     private var pauseWhenLoaded = false
+    /// The current load opens no window: one loaded again while its window was closed, or whose
+    /// window was closed while it loaded, on this Mac or casting (2026-12-04).
+    private var windowStaysClosed = false
     /// When the device took the current load, on the uptime clock (which a change of the Mac's
     /// clock doesn't move): the device refusing the video soon after, sent untouched, has it
     /// tried again converted.
@@ -131,8 +146,10 @@ final class PlaybackController: ObservableObject {
     private var activity: NSObjectProtocol?
     private var settingsWork: Task<Void, Never>?
     private var plannedSettings: EncoderSettings?
-    /// The subtitle the next video starts with when the details panel picked one before pressing Play.
-    private var startSubtitle: SubtitleStart = .automatic
+    /// The subtitle a video starts with when the details panel picked one before pressing Play,
+    /// and the video it was picked for (2026-12-04): Off picked for a video whose file turned out
+    /// to be missing, so its tracks were never chosen, went on to the next video played.
+    private var startSubtitle: (item: MediaItem.ID, start: SubtitleStart)?
 
     /// How a video's first subtitle is chosen: the language rules in Settings, none, or a track
     /// the user picked before playback started.
@@ -245,7 +262,16 @@ final class PlaybackController: ObservableObject {
 
     // MARK: Output selection
 
-    func selectOutput(_ newOutput: PlaybackOutput) {
+    /// `remember` is false when Driftcast picks the screen itself (the Chromecast from last time).
+    func selectOutput(_ newOutput: PlaybackOutput, remember: Bool = true) {
+        outputSettled = true
+        if remember {
+            if case .cast(let device) = newOutput {
+                Prefs.defaults.set(device.id, forKey: Prefs.lastCastDevice)
+            } else {
+                Prefs.defaults.removeObject(forKey: Prefs.lastCastDevice)
+            }
+        }
         guard newOutput != output else {
             // The same TV chosen again after a failure: the video is tried again over the
             // connection there is, which is not closed and made afresh.
@@ -254,6 +280,8 @@ final class PlaybackController: ObservableObject {
         }
         let resumeItem = nowPlaying
         let resumeAt = position
+        // A paused video comes up paused on the new screen, which shows its window.
+        let resumePaused = reloadState.paused
         loadToken += 1
         loadTask?.cancel()
         castReconnecting = false
@@ -271,10 +299,21 @@ final class PlaybackController: ObservableObject {
             castTarget = t
         }
         if let item = resumeItem {
-            start(item, at: resumeAt, fresh: false)
+            start(item, at: resumeAt, fresh: false, paused: resumePaused)
         } else {
             phase = .idle
         }
+    }
+
+    /// Picks the Chromecast used last time once the search finds it (2026-12-04), so Driftcast
+    /// starts on the screen it was left on. Only before anything has played or another output
+    /// was picked: a TV turned on later doesn't take over. Choosing it doesn't wake the TV; the
+    /// connection is made when something plays.
+    func restoreRememberedOutput(from devices: [CastDeviceInfo]) {
+        guard !outputSettled, output == .local, !isAirPlaying, nowPlaying == nil,
+              let id = Prefs.defaults.string(forKey: Prefs.lastCastDevice),
+              let device = devices.first(where: { $0.id == id }) else { return }
+        selectOutput(.cast(device), remember: false)
     }
 
     /// Ends the Chromecast session (closes the player on the TV) and returns to this Mac.
@@ -294,7 +333,7 @@ final class PlaybackController: ObservableObject {
             // place to resume from (a place under ten seconds is never saved).
             if nowPlaying?.url == item.url { position = 0 }
         }
-        startSubtitle = subtitle
+        startSubtitle = (item.id, subtitle)
         infoItem = item
         start(item, at: fromBeginning ? 0 : resumePoint(for: item), fresh: true)
     }
@@ -306,10 +345,13 @@ final class PlaybackController: ObservableObject {
     }
 
     /// `fresh` is a video picked or reached in the playlist, not one loaded again after a seek
-    /// or a change of track or screen. `paused` loads it without playing (a Chromecast
-    /// rejoined after its connection dropped while the video was paused).
-    private func start(_ item: MediaItem, at time: Double, fresh: Bool, paused: Bool = false) {
+    /// or a change of track or screen. `paused` loads it without playing (a video that was
+    /// paused, loaded again). `windowClosed` opens no window for it, and on this Mac it comes up
+    /// paused (see `restart`).
+    private func start(_ item: MediaItem, at time: Double, fresh: Bool, paused: Bool = false, windowClosed: Bool = false) {
         saveProgress(force: true)
+        // Once something plays, the Chromecast from last time no longer takes over by itself.
+        outputSettled = true
         // The details panel follows playback unless another video was picked out in the list.
         if infoItem == nil || infoItem?.id == nowPlaying?.id { infoItem = item }
         if fresh {
@@ -318,11 +360,40 @@ final class PlaybackController: ObservableObject {
             progressSetByHand = nil
         }
         castReconnecting = false
-        pauseWhenLoaded = false
+        loadPaused = paused
+        windowStaysClosed = windowClosed
+        // A video on this Mac with no window to show it waits paused (the user's rule, 2026-11-29).
+        pauseWhenLoaded = windowClosed && output == .local && !isAirPlaying
         loadToken += 1
         let token = loadToken
         loadTask?.cancel()
+        // Now, not when the load gets going on a later turn (2026-12-04): a report the device sent
+        // about the stream being replaced (a second report of the same failure, or "finished") is
+        // then passed over by `handle`, as it is for the rest of the load. Taken as news of the
+        // new load, a second failure undid the converted retry the first had started, and a late
+        // "finished" after Next skipped a video. Whatever goes by the phase before (a retry's
+        // `paused`) is read by the caller before this.
+        phase = .preparing("Opening \(item.displayName)…")
         loadTask = Task { await prepareAndLoad(item, at: time, paused: paused, token: token) }
+    }
+
+    /// Loads the video playing again where it is: after a seek the stream it has can't make, a
+    /// change of track, subtitle or setting, or a Chromecast that rejoined. It stays paused if it
+    /// was paused, or was to come up paused, and a video window the user closed (the casting one
+    /// too) stays closed (2026-12-04): each such load played a paused video again and opened its
+    /// window, as when a subtitle installed by itself. A video that failed is tried afresh, playing.
+    private func restart(_ item: MediaItem, at time: Double) {
+        let again = reloadState
+        start(item, at: time, fresh: false, paused: again.paused, windowClosed: again.windowClosed)
+    }
+
+    /// How the video playing comes back when it is loaded again (`restart`).
+    private var reloadState: (paused: Bool, windowClosed: Bool) {
+        switch phase {
+        case .preparing: return (loadPaused, windowStaysClosed)
+        case .playing, .buffering, .paused: return (phase == .paused, videoWindowShut && !Self.videoWindowIsOpen)
+        case .idle, .failed: return (false, false)
+        }
     }
 
     private func prepareAndLoad(_ item: MediaItem, at time: Double, paused: Bool, token: Int) async {
@@ -351,7 +422,6 @@ final class PlaybackController: ObservableObject {
         var loadSent = false
         loadedAt = nil
         loadScreen = screenKey
-        loadPaused = paused
         // A converted try belongs to its video and screen; another load ends it unkept.
         if let trial = convertingOnTrial, trial != Library.conversionKey(item.url, screen: screenKey) { convertingOnTrial = nil }
 
@@ -376,7 +446,7 @@ final class PlaybackController: ObservableObject {
                 audioIndex = Self.preferredAudio(info)?.index
                 let audio = info.audio.first { $0.index == audioIndex }
                 let automatic = Self.startingSubtitle(subtitleChoices, audio: audio, added: item.extraSubtitles)
-                switch startSubtitle {
+                switch Self.subtitleStart(startSubtitle, for: item.id) {
                 case .automatic:
                     // What was picked by hand for this video last time, else the rules.
                     subtitle = Self.openingSubtitle(subtitleChoices, audio: audio, added: item.extraSubtitles,
@@ -388,7 +458,7 @@ final class PlaybackController: ObservableObject {
                     subtitle = subtitleChoices.contains(choice) ? choice : automatic
                     if subtitleChoices.contains(choice) { library.rememberSubtitlePick(choice.id, for: item.url) }
                 }
-                startSubtitle = .automatic   // one video only; the next starts by the rules again
+                startSubtitle = nil   // one video only; the next starts by the rules again
                 tracksOwed = nil
                 // The search made here as the video started ("Search OpenSubtitles when the video
                 // has none in this language") was taken out at the user's word, 2026-12-01: the
@@ -421,6 +491,7 @@ final class PlaybackController: ObservableObject {
                 }
                 if stale() { return }
             }
+            takeUpOptions(for: screenKey)
             var plan = StreamPlanner.plan(info: info, file: item.url, profile: profile, settings: settings,
                                           audioIndex: audioIndex, subtitle: subtitle, subtitleIsText: cues != nil,
                                           options: options)
@@ -493,17 +564,40 @@ final class PlaybackController: ObservableObject {
             // The year goes only when the poster card, which shows it, is on.
             tvLookedUp = details != nil && cardWanted
             tvLines = item.tvLines(lookedUp: tvLookedUp)
-            var artwork: Data?
-            if let url = details?.posterURL { artwork = await MetadataLookup.shared.artwork(url, within: 4) }
-            if artwork == nil { artwork = await Thumbnailer.shared.poster(for: item.url, duration: info.duration) }
-            if stale() { return }
-            self.artwork = artwork.flatMap { NSImage(data: $0) }
 
             // The card and the watched list are for a video starting, not for one loaded again
             // mid-film after a seek or a change of track or screen.
             let first = firstStartOwed == item.id
-            if cardWanted, first, isLocal, let grid, let size = plan.outputVideoSize, let v = info.video,
-               !(v.isHDR && !plan.isTranscodingVideo),   // an SDR card before HDR would make the TV switch modes twice
+            var cardSize: CGSize?
+            if cardWanted, first, isLocal, grid != nil, let size = plan.outputVideoSize, let v = info.video,
+               !(v.isHDR && !plan.isTranscodingVideo) {   // an SDR card before HDR would make the TV switch modes twice
+                cardSize = size
+            }
+            // The poster: the film's own when the lookup found one, else a frame of the video. It
+            // is fetched alongside the rest of the load (2026-12-04), and waited for only by the
+            // card, which is drawn with it, and a Chromecast, whose screen shows it from the start.
+            // Every start waited for it, and a frame grab from a disk that stopped answering held
+            // them all up; a grab now gives up after `Thumbnailer.grabTimeout`.
+            let filmPoster = details?.posterURL
+            let length = info.duration
+            let posterGrab = Task { () -> Data? in
+                if let filmPoster, let data = await MetadataLookup.shared.artwork(filmPoster, within: 4) { return data }
+                return await Thumbnailer.shared.poster(for: item.url, duration: length, forPlayback: true)
+            }
+            var artwork: Data?
+            if cardSize != nil || !isLocal {
+                artwork = await withTaskCancellationHandler { await posterGrab.value } onCancel: { posterGrab.cancel() }
+                if stale() { return }
+                self.artwork = artwork.flatMap { NSImage(data: $0) }
+            } else {
+                // Behind the watermark while AirPlay plays it, once it comes.
+                Task { [weak self] in
+                    guard let data = await posterGrab.value, let image = NSImage(data: data),
+                          let self, self.nowPlaying?.id == item.id else { return }
+                    self.artwork = image
+                }
+            }
+            if let size = cardSize, let grid,
                let card = TitleCard.render(poster: artwork, title: item.displayName, details: details, size: size) {
                 session.intro = StreamSession.Intro(card: card, size: size, atSegment: grid.index(at: time), hardware: settings.hardware,
                                                     format: TitleCard.Format(plan: plan))
@@ -526,18 +620,18 @@ final class PlaybackController: ObservableObject {
                 // The Cast player needs the codec attributes; subtitles go as a separate track.
                 path = session.castPath
             }
-            let url = await MediaServer.shared.url(path: path, host: host)
+            let url = try await MediaServer.shared.url(path: path, host: host)
             if stale() { return }
             streamURL = url
             var subtitleURL: URL?
             if cues != nil {
-                subtitleURL = isLocal ? url : await MediaServer.shared.url(path: session.subtitlePath, host: host)
+                subtitleURL = try isLocal ? url : await MediaServer.shared.url(path: session.subtitlePath, host: host)
             }
             // The Chromecast's own screen: the film's poster and name.
             var posterURL: URL?
             if !isLocal, let artwork {
                 session.poster = artwork
-                posterURL = await MediaServer.shared.url(path: session.posterPath, host: host)
+                posterURL = try await MediaServer.shared.url(path: session.posterPath, host: host)
             }
             if stale() { return }
             let request = LoadRequest(
@@ -562,7 +656,9 @@ final class PlaybackController: ObservableObject {
             try await target.load(request)
             if stale() { return }
             loadedAt = ProcessInfo.processInfo.systemUptime
-            phase = .buffering
+            // Paused at once when loaded paused, not after the device's first report: a reload in
+            // between (a subtitle installed by itself) took it for playing.
+            phase = request.startPaused ? .paused : .buffering
             // A video picked or reached in the playlist, not one reloaded after a seek or a
             // change of screen.
             if first, Prefs.bool(Prefs.watchedList) {
@@ -570,11 +666,12 @@ final class PlaybackController: ObservableObject {
             }
             firstStartOwed = nil
             if pauseWhenLoaded, isLocal, !isAirPlaying {
-                // Its window was closed while it loaded: it waits, paused, with no window.
+                // Its window was closed while it loaded, or it was loaded again with its window
+                // closed: it waits, paused, with no window.
                 pauseWhenLoaded = false
                 target.pause()
                 phase = .paused
-            } else {
+            } else if !windowStaysClosed {
                 // Also while casting: the window then carries the "connected to" watermark.
                 videoWindowRequest += 1
             }
@@ -596,7 +693,7 @@ final class PlaybackController: ObservableObject {
             // again converted, once. Not when it couldn't reach the stream, lost its connection
             // or was stopped from elsewhere, which converting can't fix (2026-12-03).
             if loadSent, error is CantPlayError,
-               retryConverted(item, after: error.localizedDescription, paused: loadPaused, windowClosed: pauseWhenLoaded) { return }
+               retryConverted(item, after: error.localizedDescription, paused: loadPaused, windowClosed: windowStaysClosed) { return }
             convertingOnTrial = nil   // a converted try that failed as well is not kept
             phase = .failed(error.localizedDescription)
         }
@@ -631,10 +728,8 @@ final class PlaybackController: ObservableObject {
               Self.shouldRetryConverted(plan, alreadyConverted: library.convertsVideo(item.url, on: screen)) else { return false }
         convertingOnTrial = key
         ErrorLog.record("Playback", "\(item.url.lastPathComponent) didn't play untouched on \(outputName) (\(problem)); trying it converted")
-        start(item, at: position, fresh: false, paused: paused)
-        // start() clears this: a video whose window was closed while it loaded still comes up
-        // paused, with no window.
-        if windowClosed { pauseWhenLoaded = true }
+        // A video whose window was closed still comes up with none, and on this Mac paused.
+        start(item, at: position, fresh: false, paused: paused, windowClosed: windowClosed)
         return true
     }
 
@@ -703,7 +798,7 @@ final class PlaybackController: ObservableObject {
         if s.reconnected {
             if case .preparing = phase { return }
             // Loaded again where it was, and left paused if it was paused.
-            if let item = nowPlaying { start(item, at: position, fresh: false, paused: phase == .paused) }
+            if let item = nowPlaying { restart(item, at: position) }
             return
         }
         guard let session, nowPlaying != nil else { return }
@@ -712,12 +807,16 @@ final class PlaybackController: ObservableObject {
             ErrorLog.record("Playback", "\(nowPlaying?.url.lastPathComponent ?? "?") on \(outputName): \(e)")
             // Soon after the device took a video sent untouched, refusing the video itself (not a
             // stop from elsewhere or a lost connection): tried again converted, once.
+            let again = reloadState
             if s.cantPlay, let item = nowPlaying, let at = loadedAt,
                ProcessInfo.processInfo.systemUptime - at < Self.untouchedFailureWindow,
-               retryConverted(item, after: e, paused: phase == .paused, windowClosed: false) { return }
+               retryConverted(item, after: e, paused: again.paused, windowClosed: again.windowClosed) { return }
             convertingOnTrial = nil   // a converted try that failed as well is not kept
             phase = .failed(e)
-            setStreaming(false)   // a failed video doesn't keep the Mac awake
+            // The stream goes with it (2026-12-04): its ffmpeg went on converting until it was five
+            // minutes ahead, then held that much disk until the next video, as it did after a
+            // Chromecast was stopped from elsewhere. That also lets the Mac sleep again.
+            teardownSession()
             return
         }
         if s.finished {
@@ -829,6 +928,11 @@ final class PlaybackController: ObservableObject {
             queueIndex += 1
             let next = queue[queueIndex]
             start(next, at: resumePoint(for: next), fresh: true)
+        } else if Prefs.bool(Prefs.repeatPlaylist), let first = queue.first {
+            // Repeat Playlist: round again from the top (2026-12-04).
+            queueIndex = 0
+            start(first, at: resumePoint(for: first), fresh: true)
+            library.revealItem(first.id)
         } else {
             finishStop()
         }
@@ -889,9 +993,14 @@ final class PlaybackController: ObservableObject {
     /// loading comes up paused when it is ready (it played, and its window came back, until
     /// the user's report on 2026-11-29: "when you close the video player it should ... pause").
     func videoWindowClosed() {
-        if output == .local, !isAirPlaying, case .preparing = phase {
-            pauseWhenLoaded = true
-            return
+        videoWindowShut = true
+        if case .preparing = phase {
+            // Not opened again when the load is done, casting included (2026-12-04).
+            windowStaysClosed = true
+            if output == .local, !isAirPlaying {
+                pauseWhenLoaded = true
+                return
+            }
         }
         pauseIfUnseen(windowClosing: true)
     }
@@ -932,13 +1041,13 @@ final class PlaybackController: ObservableObject {
         // Nothing loaded, or still loading: the load starts again from there. (A seek sent to
         // a player still loading was undone when the load finished at its own place.)
         guard let session, !preparing else {
-            start(item, at: t, fresh: false)
+            restart(item, at: t)
             return
         }
         // The poster card sits in the stream where playback began. Played on from before it,
         // the card would come round again mid-film, so that seek gets a stream without one.
         if let card = session.cardFileTime, t < card {
-            start(item, at: t, fresh: false)
+            restart(item, at: t)
             return
         }
         // The device has the whole playlist; the server starts converting wherever it reads.
@@ -951,8 +1060,9 @@ final class PlaybackController: ObservableObject {
     // Next and Previous select the video they start in the list and bring it into view
     // (the user's request, 2026-11-20), when the playlist on show has it.
     func next() {
-        guard queueIndex + 1 < queue.count else { return }
-        queueIndex += 1
+        guard hasNext else { return }
+        // With Repeat Playlist, Next on the last video goes to the first (2026-12-04).
+        queueIndex = queueIndex + 1 < queue.count ? queueIndex + 1 : 0
         let item = queue[queueIndex]
         start(item, at: resumePoint(for: item), fresh: true)
         library.revealItem(item.id)
@@ -969,7 +1079,9 @@ final class PlaybackController: ObservableObject {
         library.revealItem(queue[queueIndex].id)
     }
 
-    var hasNext: Bool { queueIndex + 1 < queue.count }
+    var hasNext: Bool {
+        queueIndex + 1 < queue.count || (Prefs.bool(Prefs.repeatPlaylist) && nowPlaying != nil && !queue.isEmpty)
+    }
     var hasPrevious: Bool { nowPlaying != nil }
 
     func setVolume(_ level: Double) {
@@ -1153,12 +1265,14 @@ final class PlaybackController: ObservableObject {
     func setVolumeBoost(_ on: Bool) {
         guard options.volumeBoost != on else { return }
         options.volumeBoost = on
+        keepOptions()
         reload()
     }
 
     func setDownmix(_ on: Bool) {
         guard options.downmix != on else { return }
         options.downmix = on
+        keepOptions()
         reload()
     }
 
@@ -1167,6 +1281,7 @@ final class PlaybackController: ObservableObject {
         let v = (seconds * 100).rounded() / 100
         guard v != options.avSyncOffset else { return }
         options.avSyncOffset = v
+        keepOptions()
         syncWork?.cancel()
         syncWork = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 900_000_000)
@@ -1177,7 +1292,7 @@ final class PlaybackController: ObservableObject {
 
     private func reload() {
         guard let item = nowPlaying else { return }
-        start(item, at: position, fresh: false)
+        restart(item, at: position)
     }
 
     /// Re-plans the current item (for example after changing conversion settings).
@@ -1186,6 +1301,30 @@ final class PlaybackController: ObservableObject {
     /// Moves the audio delay by `delta` seconds (menu items), within the same ±2 s range as the slider.
     func nudgeAVSync(_ delta: Double) {
         setAVSync(min(2, max(-2, options.avSyncOffset + delta)))
+    }
+
+    /// Saves the audio adjustments for the screen they were made on (2026-12-04).
+    private func keepOptions() {
+        let key = optionsKey ?? screenKey
+        optionsKey = key
+        var all = Self.savedOptions()
+        all[key] = options == PlaybackOptions() ? nil : options
+        if let data = try? JSONEncoder().encode(all) { Prefs.defaults.set(data, forKey: Prefs.audioAdjustments) }
+    }
+
+    /// The audio adjustments kept for each screen (`screenKey`).
+    static func savedOptions() -> [String: PlaybackOptions] {
+        guard let data = Prefs.defaults.data(forKey: Prefs.audioAdjustments),
+              let all = try? JSONDecoder().decode([String: PlaybackOptions].self, from: data) else { return [:] }
+        return all
+    }
+
+    /// Takes up the adjustments kept for the screen a video is loading on, when they aren't
+    /// the ones in use: none kept means none.
+    private func takeUpOptions(for key: String) {
+        guard optionsKey != key else { return }
+        options = Self.savedOptions()[key] ?? PlaybackOptions()
+        optionsKey = key
     }
 
     /// Opens the playing video's folder in the Finder with the file selected.
@@ -1238,6 +1377,13 @@ final class PlaybackController: ObservableObject {
         if id == Library.subtitleOff { return .some(nil) }
         guard let choice = choices.first(where: { $0.id == id }) else { return nil }
         return .some(choice)
+    }
+
+    /// How a video's first subtitle is chosen: as the details panel asked when it asked for this
+    /// video, else by the rules (2026-12-04).
+    nonisolated static func subtitleStart(_ request: (item: MediaItem.ID, start: SubtitleStart)?, for item: MediaItem.ID) -> SubtitleStart {
+        guard let request, request.item == item else { return .automatic }
+        return request.start
     }
 
     /// The subtitle a video starts with: the one picked by hand for it last time when it can

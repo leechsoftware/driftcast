@@ -105,7 +105,10 @@ enum FFmpeg {
                     if let timeout {
                         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout) {
                             guard run.expire(process) else { return }
-                            run.finish(.failure(TimedOut(tool: executable.lastPathComponent, seconds: timeout)))
+                            // A canceled run is answered as canceled. It gets here when its process
+                            // didn't stop when asked, and without this its caller waited for good
+                            // (2026-12-04).
+                            run.finish(.failure(run.isCanceled ? CancellationError() : TimedOut(tool: executable.lastPathComponent, seconds: timeout)))
                             // The polite signal first, then one that can't be ignored.
                             DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
                                 if process.isRunning { kill(process.processIdentifier, SIGKILL) }
@@ -209,10 +212,11 @@ private final class RunState: @unchecked Sendable {
         if process.isRunning { process.terminate() }
     }
 
-    /// True when the time limit is what ends the run (it hadn't finished or been canceled).
+    /// True when the time limit is what ends the run: it hadn't been answered, which includes a
+    /// run canceled whose process ignored the signal (stuck on a disk that stopped answering).
     func expire(_ process: Process) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        guard !answered, !canceled else { return false }
+        guard !answered else { return false }
         if process.isRunning { process.terminate() }
         return true
     }

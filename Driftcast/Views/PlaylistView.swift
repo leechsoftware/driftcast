@@ -47,11 +47,7 @@ struct PlaylistView: View {
                 }
                 // Not while a title is being typed: Delete then belongs to the text.
                 .onDeleteCommand { if editingID == nil { library.remove(selection, from: playlist.id) } }
-                .onChange(of: selection) { ids in
-                    // The details panel follows the selection; with nothing selected it shows the
-                    // playing video.
-                    if let item = playlist.items.first(where: { ids.contains($0.id) }) { player.infoItem = item }
-                }
+                .onChange(of: selection) { _ in showSelected() }
                 .modifier(ListKeys(isTyping: editingID != nil, onSpace: { player.togglePause() }, onReturn: {
                     guard let item = playlist.items.first(where: { selection.contains($0.id) }) else { return false }
                     player.play(item, queue: playlist.items)
@@ -63,13 +59,22 @@ struct PlaylistView: View {
                 }) { id in
                     if let item = playlist.items.first(where: { $0.id == id }) { beginEdit(item) }
                 })
-                // The text box goes with its row: another playlist has no row for it.
-                .onChange(of: library.selection) { _ in commitEdit() }
+                // The text box goes with its row: another playlist has no row for it. Nor does
+                // the selection: kept, it named rows of the last playlist, nothing looked
+                // selected, and the details panel, Add Subtitle File… and ⌘I went on with a
+                // video from the other list (2026-12-04).
+                .onChange(of: library.selection) { _ in
+                    commitEdit()
+                    if selection.isEmpty { showSelected() } else { selection = [] }
+                }
                 // Nor has a video that was taken out of the list while its title was open
                 // (removed from the menu, its file deleted): the box would stay as state with
-                // no row, and Space and Return would go on being left to it.
+                // no row, and Space and Return would go on being left to it. Rows that left
+                // (moved to another playlist, say) leave the selection too.
                 .onChange(of: playlist.items.count) { _ in
                     if let id = editingID, !playlist.items.contains(where: { $0.id == id }) { cancelEdit() }
+                    let here = Set(playlist.items.map(\.id))
+                    if !selection.isSubset(of: here) { selection.formIntersection(here) }
                 }
                 .overlay {
                     if playlist.items.isEmpty {
@@ -230,6 +235,19 @@ struct PlaylistView: View {
         library.relocate(item, to: url)
     }
 
+    /// The details panel follows the selection: the first video selected in the playlist on
+    /// show. With nothing selected, or a video shown that this playlist doesn't have, it goes
+    /// back to the playing video (`infoItem` nil), so the Subtitles menu's Add Subtitle File…
+    /// and ⌘I never go to a video that isn't on the screen.
+    private func showSelected() {
+        let shown = library.selectedPlaylist?.items ?? []
+        if let item = shown.first(where: { selection.contains($0.id) }) {
+            player.infoItem = item
+        } else if let info = player.infoItem, selection.isEmpty || !shown.contains(where: { $0.id == info.id }) {
+            player.infoItem = nil
+        }
+    }
+
     /// Every video in the playlist: ⌘A, and Select All in the right-click menus.
     private func selectAll(in playlist: Playlist) {
         selection = Set(playlist.items.map(\.id))
@@ -310,10 +328,17 @@ struct PlaylistView: View {
                     Button(other.name) { library.moveItems(ids, from: playlist.id, to: other.id) }
                 }
                 if library.playlists.count > 1 { Divider() }
+                // As a drag onto the sidebar's empty space does: a playlist named after the
+                // videos ("The Sopranos S4"), or the one of that name already there, shown.
+                // A new one's name is then open in the sidebar to type over, as with + New
+                // Playlist; it was a "Playlist 2" with nothing to say so (2026-12-04).
                 Button("New Playlist") {
-                    let source = playlist.id
-                    let created = library.newPlaylist()
-                    library.moveItems(ids, from: source, to: created)
+                    commitEdit()
+                    let before = Set(library.playlists.map(\.id))
+                    library.moveToNewPlaylist(ids, from: playlist.id)
+                    if let made = library.playlists.first(where: { !before.contains($0.id) }) {
+                        SidebarView.requestRename(made.id)
+                    }
                 }
             }
             Divider()
@@ -332,7 +357,7 @@ struct PlaylistView: View {
                 Button("Select All") { selectAll(in: playlist) }
             }
             sortMenu(for: playlist)
-            Button("New Playlist") { library.newPlaylist() }
+            Button("New Playlist") { SidebarView.newPlaylist(in: library) }
         }
     }
 

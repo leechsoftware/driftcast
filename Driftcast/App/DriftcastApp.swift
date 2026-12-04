@@ -31,6 +31,8 @@ struct DriftcastApp: App {
                 .environmentObject(discovery)
                 .environmentObject(player)
                 .onAppear { discovery.start(); Updater.shared.start() }
+                // The Chromecast picked last time, chosen again once it is found (2026-12-04).
+                .onReceive(discovery.$devices) { player.restoreRememberedOutput(from: $0) }
         }
         // The first time only (macOS remembers the size after that). Tall enough that the
         // details panel shows an episode's screenshot, the show's poster and the title lines
@@ -120,6 +122,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             Self.player?.shutdown()   // records where the current video was stopped
             Self.library?.saveNow()
+            // A Chromecast still being connected to, or reconnected to, is told to stop now,
+            // within two seconds, rather than left on its player screen (2026-12-04). Quitting
+            // with nothing of the kind under way doesn't wait at all.
+            CastTarget.finishLeaving(within: 2)
         }
         // A stream still starting isn't the player's yet: its ffmpeg is ended here, before
         // the folder that would have led to it is gone.
@@ -147,6 +153,7 @@ struct PlaybackCommands: Commands {
     @ObservedObject var player: PlaybackController
     let library: Library
     @AppStorage(Prefs.showDetails) private var showDetails = true
+    @AppStorage(Prefs.repeatPlaylist) private var repeatPlaylist = false
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
@@ -155,7 +162,8 @@ struct PlaybackCommands: Commands {
                 .keyboardShortcut("o")
             Button("Add Videos…") { library.presentOpenPanel() }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
-            Button("New Playlist") { library.newPlaylist() }
+            // Its name open in the sidebar to type over, as + New Playlist does (2026-12-04).
+            Button("New Playlist") { SidebarView.newPlaylist(in: library) }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
             Divider()
             // The selected video, else the playing one, in a Details window of its own.
@@ -166,9 +174,15 @@ struct PlaybackCommands: Commands {
             }
             .keyboardShortcut("i")
             .disabled(player.infoItem == nil && player.nowPlaying == nil)
-            Button("Show in Finder") { player.revealInFinder() }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(player.nowPlaying == nil)
+            // The same video as Details: the selected one, else the playing one. It was only
+            // ever the playing one, and with nothing playing it was grayed out (2026-12-04).
+            Button("Show in Finder") {
+                if let item = player.infoItem ?? player.nowPlaying {
+                    NSWorkspace.shared.activateFileViewerSelecting([item.url])
+                }
+            }
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .disabled(player.infoItem == nil && player.nowPlaying == nil)
             Divider()
             // The list of videos played (WatchedList), as a spreadsheet saved where the person likes.
             Button("Export Watched Videos…") { WatchedList.exportCSV() }
@@ -207,6 +221,8 @@ struct PlaybackCommands: Commands {
             Button("Previous Video") { player.previous() }
                 .keyboardShortcut(.leftArrow, modifiers: [.command, .shift])
                 .disabled(!player.hasPrevious)
+            // After the last video, the first plays again (2026-12-04).
+            Toggle("Repeat Playlist", isOn: $repeatPlaylist)
             Divider()
             Button("Volume Up") { player.nudgeVolume(0.05) }
                 .keyboardShortcut(.upArrow)
@@ -340,6 +356,7 @@ struct SubtitleCommands: Commands {
     // Read so that Larger and Smaller enable and disable as the size changes.
     @AppStorage(Prefs.subtitleScale) private var subtitleScale = 1.0
     @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
+    @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
 
     var body: some Commands {
         CommandMenu("Subtitles") {
@@ -384,8 +401,10 @@ struct SubtitleCommands: Commands {
             Button("Read Subtitles Again") { player.readSubtitlesAgain() }
                 .disabled(!player.canReadSubtitlesAgain)
             // Subtitles found online that should be in sync are added by themselves (the user's
-            // request, 2026-12-01); the same setting as in Settings > Subtitles.
+            // request, 2026-12-01); the same setting as in Settings > Subtitles, grayed out where
+            // Settings grays it out, when it does nothing (2026-12-04).
             Toggle("Install Automatically", isOn: $autoInstall)
+                .disabled(hideNotices || !OpenSubtitlesClient.hasKey)
             Divider()
             // While AirPlaying the TV draws the subtitles at its own size, so the size
             // controls (these and SubtitleSizeMenuItem's slider) are hidden, with a line saying

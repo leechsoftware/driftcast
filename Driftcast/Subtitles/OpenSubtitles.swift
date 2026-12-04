@@ -66,6 +66,9 @@ struct OpenSubtitlesClient {
         case badResponse
         /// The day's downloads are used up; more from the given time, if OpenSubtitles said.
         case noDownloadsLeft(Date?)
+        /// OpenSubtitles asked for a pause (too many requests, or it is down), and nothing is sent
+        /// to it until the given time.
+        case busy(Date)
 
         var errorDescription: String? {
             switch self {
@@ -76,6 +79,10 @@ struct OpenSubtitlesClient {
                 guard let date else { return "No OpenSubtitles downloads are left today." }
                 let time = DateFormatter.localizedString(from: date, dateStyle: .none, timeStyle: .short)
                 return "No OpenSubtitles downloads are left today. More from \(time)."
+            case .busy(let date):
+                guard date.timeIntervalSinceNow > 90 else { return "OpenSubtitles is busy. Try again in a minute." }
+                let time = DateFormatter.localizedString(from: date, dateStyle: .none, timeStyle: .short)
+                return "OpenSubtitles is busy. Try again after \(time)."
             }
         }
 
@@ -84,9 +91,48 @@ struct OpenSubtitlesClient {
             switch self {
             case .noKey: return true
             case .http(let code, _): return code == 401 || code == 403
-            case .badResponse, .noDownloadsLeft: return false
+            case .badResponse, .noDownloadsLeft, .busy: return false
             }
         }
+    }
+
+    /// Until when nothing is sent to OpenSubtitles: set by a 429 (too many requests) or a 5xx (it
+    /// is down). Every search and download waits it out, failing at once without asking; a failed
+    /// search was asked again each time the video was shown, however often OpenSubtitles said no
+    /// (2026-12-04).
+    nonisolated(unsafe) private static var pausedUntil: Date?
+
+    /// The time OpenSubtitles asked to be left alone until, if that is still to come.
+    static var pause: Date? {
+        quotaLock.lock()
+        defer { quotaLock.unlock() }
+        guard let until = pausedUntil, until > Date() else { return nil }
+        return until
+    }
+
+    private static func notePause(retryAfter header: String?) {
+        let until = Date().addingTimeInterval(pauseLength(retryAfter: header))
+        quotaLock.lock()
+        pausedUntil = max(pausedUntil ?? until, until)
+        quotaLock.unlock()
+    }
+
+    /// How long to wait after a 429 or 5xx: what its Retry-After says, in seconds or as a date,
+    /// else a minute. Never under 5 seconds, so nothing can ask again at once, and never over an
+    /// hour, so a wrong date can't stop searches for the day.
+    static func pauseLength(retryAfter header: String?, now: Date = Date()) -> TimeInterval {
+        let text = header?.trimmingCharacters(in: .whitespaces) ?? ""
+        var wait: TimeInterval = 60
+        if let seconds = Int(text) {
+            wait = TimeInterval(seconds)
+        } else if !text.isEmpty {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "GMT")
+            formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+            if let date = formatter.date(from: text) { wait = date.timeIntervalSince(now) }
+        }
+        return min(max(wait, 5), 3600)
     }
 
     /// The day's download allowance as the last download reported it.
@@ -147,8 +193,13 @@ struct OpenSubtitlesClient {
     }
 
     private func perform(_ request: URLRequest) async throws -> [String: Any] {
+        if let until = Self.pause { throw Failure.busy(until) }
         let (data, response) = try await URLSession.shared.data(for: request)
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let http = response as? HTTPURLResponse
+        let code = http?.statusCode ?? 0
+        if code == 429 || (500..<600).contains(code) {
+            Self.notePause(retryAfter: http?.value(forHTTPHeaderField: "Retry-After"))
+        }
         let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
         Self.noteQuota(json)
         // 406 from /download: the day's allowance is used up.
@@ -263,13 +314,29 @@ struct OpenSubtitlesClient {
     /// The file a result is saved as: "Title.lang.id.srt", with ".forced" before the id for a
     /// forced-only one so it is treated as forced. The language comes from the server and is reduced
     /// to letters, digits and "-", so it can't point the file anywhere else.
+    ///
+    /// The title is cut, between characters, so the whole name fits the 255 bytes a file name may
+    /// have. A long video name made the save fail after OpenSubtitles had already counted the
+    /// download (2026-12-04). Bytes are counted decomposed (é as e and an accent), the longer form
+    /// a name can be stored in.
     static func fileName(for result: Result, video: URL) -> String {
         let language = String(result.language.unicodeScalars
-            .filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" }.map(Character.init))
-        let parts = [video.deletingPathExtension().lastPathComponent, language.isEmpty ? "und" : language]
-            + (result.foreignPartsOnly ? ["forced"] : []) + ["\(result.fileID)", "srt"]
-        return parts.joined(separator: ".")
+            .filter { CharacterSet.alphanumerics.contains($0) && $0.isASCII || $0 == "-" }.map(Character.init).prefix(16))
+        let tail = [language.isEmpty ? "und" : language] + (result.foreignPartsOnly ? ["forced"] : []) + ["\(result.fileID)", "srt"]
+        let ending = "." + tail.joined(separator: ".")
+        func size(_ text: String) -> Int { text.decomposedStringWithCanonicalMapping.utf8.count }
+        var room = longestFileName - size(ending)
+        var title = ""
+        for character in video.deletingPathExtension().lastPathComponent {
+            room -= size(String(character))
+            guard room >= 0 else { break }
+            title.append(character)
+        }
+        return (title.isEmpty ? "Subtitles" : title) + ending
     }
+
+    /// The longest file name APFS takes, in bytes (HFS+ counts 255 UTF-16 units, never fewer).
+    static let longestFileName = 255
 
     static var downloadsFolder: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -287,7 +354,19 @@ struct OpenSubtitlesClient {
 
     /// Downloads a subtitle as SRT into Application Support and returns the file. One already there
     /// is used as it is: asking again would spend another of the day's few downloads on the same file.
+    ///
+    /// The asking, fetching and saving run on a task of their own that the caller's cancel doesn't
+    /// reach. OpenSubtitles counts a download when it is asked for the link, so Cancel in Find
+    /// Subtitles Online stopping the fetch after that spent one for nothing (2026-12-04). Now the
+    /// file is always saved, and a caller that was canceled just doesn't attach it.
     func download(_ result: Result, for video: URL) async throws -> URL {
+        let client = self
+        return try await Task.detached(priority: .userInitiated) {
+            try await client.fetchAndSave(result, for: video)
+        }.value
+    }
+
+    private func fetchAndSave(_ result: Result, for video: URL) async throws -> URL {
         let dir = Self.downloadsFolder
         let file = dir.appendingPathComponent(Self.fileName(for: result, video: video))
         if let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int, size > 0 {

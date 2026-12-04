@@ -52,13 +52,19 @@ final class CastDiscovery: ObservableObject {
 
     private var browser: NWBrowser?
     private var settle: Task<Void, Never>?
+    /// The search started again after it failed (see `searchFailed`).
+    private var retry: Task<Void, Never>?
+    private var retryDelay: Double = 2
+    private var failureLogged = false
 
     func start() {
         guard browser == nil else { return }
+        retry?.cancel()
+        retry = nil
         let params = NWParameters()
         params.includePeerToPeer = false
         let b = NWBrowser(for: .bonjourWithTXTRecord(type: "_googlecast._tcp", domain: nil), using: params)
-        b.browseResultsChangedHandler = { [weak self] results, _ in
+        b.browseResultsChangedHandler = { [weak self, weak b] results, _ in
             var byID: [String: CastDeviceInfo] = [:]
             for r in results {
                 guard case .service(let serviceName, _, _, _) = r.endpoint else { continue }
@@ -73,16 +79,24 @@ final class CastDiscovery: ObservableObject {
                 byID[id] = CastDeviceInfo(id: id, name: name, model: model, endpoint: r.endpoint, capabilities: capabilities)
             }
             let list = byID.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            Task { @MainActor in self?.devices = list }
-        }
-        b.stateUpdateHandler = { [weak self] state in
             Task { @MainActor in
+                // A search replaced since has the say.
+                guard let self, let b, self.browser === b else { return }
+                self.devices = list
+            }
+        }
+        b.stateUpdateHandler = { [weak self, weak b] state in
+            Task { @MainActor in
+                guard let self, let b, self.browser === b else { return }
                 switch state {
-                case .ready: self?.isBrowsing = true; self?.problem = nil
+                case .ready:
+                    self.isBrowsing = true
+                    self.problem = nil
+                    self.retryDelay = 2
+                    self.failureLogged = false
                 case .failed(let e):
-                    ErrorLog.record("Chromecast search", error: e)
-                    self?.isBrowsing = false; self?.problem = e.localizedDescription
-                case .waiting(let e): self?.problem = e.localizedDescription
+                    self.searchFailed(b, e)
+                case .waiting(let e): self.problem = e.localizedDescription
                 default: break
                 }
             }
@@ -99,9 +113,37 @@ final class CastDiscovery: ObservableObject {
     }
 
     func restart() {
+        retry?.cancel()
+        retry = nil
         browser?.cancel()
         browser = nil
         devices = []
         start()
+    }
+
+    /// A failed search is started again by itself after a short wait (2026-12-04). It used to
+    /// stay failed with its browser kept, so that `start` did nothing: after mDNSResponder
+    /// restarted, a TV switched on later never appeared until Driftcast was reopened. The
+    /// devices it had found are forgotten, as Search Again does: those still there are found
+    /// again within a second or two, and one that has gone would otherwise stay in the menu.
+    private func searchFailed(_ failed: NWBrowser, _ error: NWError) {
+        // Logged once until a search works again, not at every attempt.
+        if !failureLogged {
+            failureLogged = true
+            ErrorLog.record("Chromecast search", error: error)
+        }
+        failed.cancel()
+        browser = nil
+        isBrowsing = false
+        devices = []
+        problem = error.localizedDescription
+        let delay = retryDelay
+        retryDelay = min(retryDelay * 2, 60)
+        retry?.cancel()
+        retry = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled, let self, self.browser == nil else { return }
+            self.start()
+        }
     }
 }

@@ -48,8 +48,10 @@ func absolutePTS(cluster: UInt64, block: Int16, timestampScale: UInt64) -> UInt6
 
 /// Inflates a zlib stream, the way Matroska stores a compressed block (mkvmerge's default for picture
 /// subtitles). A stream without the two byte zlib header is read as raw DEFLATE. `limit` caps the
-/// inflated size, so a damaged or hostile block can't fill memory.
-func zlibInflate(_ input: Data, limit: Int) throws -> Data {
+/// inflated size, so a damaged or hostile block can't fill memory. Every byte inflated is added to
+/// `spent`, even from a stream that then fails, so a caller can cap the total over many blocks and
+/// not only each one (2026-12-04).
+func zlibInflate(_ input: Data, limit: Int, spent: inout Int) throws -> Data {
     guard !input.isEmpty else { return Data() }
     let first = input[input.startIndex]
     let second = input.count > 1 ? input[input.startIndex + 1] : 0
@@ -77,7 +79,9 @@ func zlibInflate(_ input: Data, limit: Int) throws -> Data {
                 stream.avail_out = uInt(buffer.count)
                 return inflate(&stream, Z_NO_FLUSH)
             }
-            output.append(contentsOf: chunk[0 ..< chunk.count - Int(stream.avail_out)])
+            let produced = chunk.count - Int(stream.avail_out)
+            spent += produced
+            output.append(contentsOf: chunk[0 ..< produced])
             guard output.count <= limit else {
                 throw macSubtitleOCRError.invalidInputFile("A compressed subtitle block unpacks to more than \(limit) bytes.")
             }

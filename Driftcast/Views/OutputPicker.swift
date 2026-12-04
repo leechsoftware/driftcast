@@ -240,7 +240,7 @@ struct VideoWindow: View {
     }
 
     fileprivate var pictureMinimum: CGSize {
-        castingName == nil ? CGSize(width: 480, height: 270) : CGSize(width: 320, height: 140)
+        castingName == nil ? VideoWindowGeometry.pictureMinimum : VideoWindowGeometry.castingPictureMinimum
     }
 
     var body: some View {
@@ -283,7 +283,10 @@ struct VideoWindow: View {
             fitWindow(casting: castingName != nil)
             keepBarVisible()
             picture.watch(shownPlayer)
-            DispatchQueue.main.async { VideoWindowOrder.placeBeside(); VideoWindowOrder.raise() }
+            DispatchQueue.main.async {
+                VideoWindowOrder.placeBeside(pictureMinimum: pictureMinimum)
+                VideoWindowOrder.raise()
+            }
             fitPicture()
         }
         .onChange(of: castingName != nil) { casting in
@@ -571,6 +574,7 @@ struct CaptionsFooter: View {
 struct SubtitleMenuItems: View {
     @EnvironmentObject private var player: PlaybackController
     @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
+    @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
 
     var body: some View {
         Button { player.selectSubtitle(nil) } label: {
@@ -587,7 +591,9 @@ struct SubtitleMenuItems: View {
         Button("Find Subtitles Online…") { player.showSubtitleSearch = true }
         Button("Add Subtitle File…") { player.chooseSubtitleFile() }
         RemoveSubtitleMenu()
+        // Grayed out where Settings grays it out, when it does nothing (2026-12-04).
         Toggle("Install Automatically", isOn: $autoInstall)
+            .disabled(hideNotices || !OpenSubtitlesClient.hasKey)
         if player.canReadSubtitlesAgain { Button("Read Subtitles Again") { player.readSubtitlesAgain() } }
         Divider()
         SubtitleSizeMenu()

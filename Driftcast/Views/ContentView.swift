@@ -6,6 +6,17 @@ struct ContentView: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.undoManager) private var undoManager
     @AppStorage(Prefs.showDetails) private var showDetails = true
+    /// Whether the bundled ffmpeg is missing or can't run: looked for once, away from the main
+    /// thread, and again each time Driftcast comes forward. Asked on every redraw of the window,
+    /// it read the disk each time (2026-12-04).
+    @State private var ffmpegMissing = false
+
+    /// The narrowest the window goes with the details panel shown: the sidebar (220), the panel
+    /// (330) and about 400 for the playlist, which leaves a video's name about 180 points. At
+    /// 820, the narrowest without the panel, the name had about 50 (2026-12-04). Raised while
+    /// the panel is shown rather than folding it away by itself, so the panel stays where the
+    /// person put it.
+    static let narrowestWithDetails: CGFloat = 960
 
     var body: some View {
         VStack(spacing: 0) {
@@ -30,7 +41,8 @@ struct ContentView: View {
             NowPlayingBar()
                 .zIndex(1)
         }
-        .frame(minWidth: 820, minHeight: 460)
+        .frame(minWidth: showDetails ? Self.narrowestWithDetails : 820, minHeight: 460)
+        .onChange(of: showDetails) { shown in if shown { DispatchQueue.main.async { widenForDetails() } } }
         .capturingSettingsOpener()
         .onChange(of: player.videoWindowRequest) { _ in
             openWindow(id: "video")
@@ -38,8 +50,17 @@ struct ContentView: View {
         .onChange(of: player.isAirPlaying) { SubtitleSizeMenuItem.shared.isHidden = $0 }
         // Edit > Undo takes back changes to the playlists: the library registers them with
         // this window's undo manager.
-        .onAppear { library.undoManager = undoManager }
+        .onAppear {
+            library.undoManager = undoManager
+            // The panel is open at every launch; the window kept from last time may be narrower.
+            if showDetails { DispatchQueue.main.async { widenForDetails() } }
+        }
         .onChange(of: undoManager) { library.undoManager = $0 }
+        // Undo and Redo of a video's name: the playback bar, the Video window's title, Now
+        // Playing and the TV take it as they do after Rename (2026-12-04).
+        .onReceive(NotificationCenter.default.publisher(for: Library.nameRestored)) { note in
+            if let url = note.object as? URL { player.nameChanged(for: url) }
+        }
         // Said once: the saved playlists couldn't be read at launch, and where the file is now.
         .alert("Saved Playlists", isPresented: Binding(get: { library.loadProblem != nil },
                                                         set: { if !$0 { library.loadProblem = nil } })) {
@@ -48,12 +69,35 @@ struct ContentView: View {
             Text(library.loadProblem ?? "")
         }
         .overlay(alignment: .top) {
-            if !FFmpeg.isAvailable {
+            if ffmpegMissing {
                 FFmpegMissingBanner()
             } else if let problem = player.airPlayProblem {
                 AirPlayProblemBanner(text: problem)
             }
         }
+        .task { await lookForFFmpeg() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await lookForFFmpeg() }
+        }
+    }
+
+    private func lookForFFmpeg() async {
+        let missing = await Task.detached(priority: .utility) { !FFmpeg.isAvailable }.value
+        if missing != ffmpegMissing { ffmpegMissing = missing }
+    }
+
+    /// Makes the window wide enough for the details panel when it is shown in a narrower one,
+    /// keeping its left edge, or as much of the window on the screen as there is room for.
+    private func widenForDetails() {
+        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }),
+              !window.styleMask.contains(.fullScreen), !window.isMiniaturized,
+              window.contentLayoutRect.width < Self.narrowestWithDetails - 0.5 else { return }
+        var frame = window.frame
+        frame.size.width += Self.narrowestWithDetails - window.contentLayoutRect.width
+        if let screen = window.screen?.visibleFrame, frame.maxX > screen.maxX {
+            frame.origin.x = max(screen.minX, screen.maxX - frame.width)
+        }
+        window.setFrame(frame, display: true, animate: true)
     }
 }
 
@@ -85,11 +129,19 @@ private struct FFmpegMissingBanner: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
             Text("Driftcast's built-in media engine (ffmpeg) is missing or can't run on this Mac. Reinstall Driftcast.")
                 .font(.callout)
-            Button("Settings…") { SettingsOpener.open() }
+            // To the download for reinstalling. It was "Settings…", which has had nothing about
+            // ffmpeg since 1.1.3 (2026-12-04). (An ffmpeg from Homebrew or MacPorts is used
+            // when the bundled one can't be, and then this doesn't show.)
+            Button("Download Driftcast") { NSWorkspace.shared.open(Self.download) }
         }
         .padding(10)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
         .padding(.top, 8)
+    }
+
+    /// The latest release on GitHub, else the website.
+    private static var download: URL {
+        AboutWindow.sourceURL.flatMap { URL(string: $0.absoluteString + "/releases/latest") } ?? AboutWindow.website
     }
 }
 

@@ -120,7 +120,7 @@ struct EncoderSettings: Sendable, Equatable {
 }
 
 /// Per-playback audio adjustments from the Now Playing bar.
-struct PlaybackOptions: Hashable, Sendable {
+struct PlaybackOptions: Hashable, Sendable, Codable {
     var volumeBoost = false
     var downmix = false
     /// Seconds; positive delays the audio, negative makes it earlier.

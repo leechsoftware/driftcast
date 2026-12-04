@@ -4,15 +4,25 @@ import Foundation
 /// The arithmetic of the Video window: where it opens, and the size that fits its picture.
 /// Apart from the windows themselves so that it can be checked with numbers alone.
 enum VideoWindowGeometry {
+    /// The smallest picture the window shows: playing on this Mac, and while casting, when it
+    /// holds a silent copy of the picture over the casting controls. The window's own minimum
+    /// (`keepBarVisible`) and where it opens (`VideoWindowOrder.placeBeside`) both go by these.
+    static let pictureMinimum = CGSize(width: 480, height: 270)
+    static let castingPictureMinimum = CGSize(width: 320, height: 140)
+
     /// Where a Video window of `size` opens so that the main window stays in view: beside it
     /// on the right, else on the left, else below, else above, its top (or left) edge in line
     /// with the main window's. Where no side has room for it as it is, it is made smaller,
     /// keeping its shape and not under `minimum`, for the side that leaves it largest. With no
     /// room on any side even so (a main window that fills the screen), it goes over the main
     /// window's lower right corner at its smallest, clear of the playback bar.
+    /// A window already smaller than `minimum` (halved while casting) is placed at its own
+    /// size where there is room for it: refused on every side for being under the minimum, it
+    /// went over the main window's corner though there was room beside it (2026-12-04).
     /// Rectangles are the screen's, y upwards; `screen` is the part free of menu bar and Dock.
     static func place(size: CGSize, minimum: CGSize, beside main: CGRect, on screen: CGRect,
                       gap: CGFloat = 12) -> CGRect {
+        let minimum = CGSize(width: min(minimum.width, size.width), height: min(minimum.height, size.height))
         enum Side: CaseIterable { case right, left, below, above }
         func room(_ side: Side) -> CGSize {
             switch side {
@@ -56,6 +66,17 @@ enum VideoWindowGeometry {
         }
         // A main window that hangs off the screen's edge would take the Video window with it.
         return onScreen(CGRect(origin: origin, size: fitted))
+    }
+
+    /// Whether a window at `frame` is off every screen, or more than half of it is (a display
+    /// since unplugged, or one smaller now). `screens` are the screens' whole frames.
+    static func isMostlyOffScreen(_ frame: CGRect, screens: [CGRect]) -> Bool {
+        guard frame.width > 0, frame.height > 0 else { return false }
+        let shown = screens.reduce(CGFloat(0)) { sum, screen in
+            let part = frame.intersection(screen)
+            return part.isNull ? sum : sum + part.width * part.height
+        }
+        return shown < frame.width * frame.height / 2
     }
 
     /// The room below the title bar that shows a picture of `shape` (its width over its

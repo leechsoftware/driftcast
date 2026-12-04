@@ -127,7 +127,7 @@ func streamingTests() {
     let missing = work.appendingPathComponent("driftcast-missing-\(UUID().uuidString.prefix(8)).mp4")
     let broken = StreamSession(plan: brokenPlan, source: missing, duration: 30, grid: .fixed(duration: 30), cues: nil)
     MediaServer.shared.register(broken)
-    let segURL = try! await_ { await MediaServer.shared.url(path: "/s/\(broken.id)/seg00000.m4s", host: "127.0.0.1") }.get()
+    let segURL = try! await_ { try await MediaServer.shared.url(path: "/s/\(broken.id)/seg00000.m4s", host: "127.0.0.1") }.get()
     let (rangedStatus, rangedBody, _) = fetch(segURL, range: "bytes=0-")
     check(rangedStatus == 503 && String(decoding: rangedBody, as: UTF8.self).contains("converter"),
           "a failed segment asked for with a byte range is still a 503 with its message (\(rangedStatus))")
@@ -197,7 +197,7 @@ func streamingTests() {
     _ = await_ { try await kept.start(at: 0) }
     MediaServer.shared.stopAll(except: kept)
     spin(1.5)
-    let keptURL = try! await_ { await MediaServer.shared.url(path: kept.streamPath, host: "127.0.0.1") }.get()
+    let keptURL = try! await_ { try await MediaServer.shared.url(path: kept.streamPath, host: "127.0.0.1") }.get()
     let (keptStatus, _, _) = fetch(keptURL)
     check(running("\(starting.id)/j").isEmpty && keptStatus == 200 && !running("\(kept.id)/j").isEmpty,
           "stopping every stream but one ends the others' ffmpeg and leaves that one playing")

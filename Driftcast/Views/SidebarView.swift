@@ -5,6 +5,10 @@ struct SidebarView: View {
     @State private var renamingID: Playlist.ID?
     @State private var draftName = ""
     @FocusState private var renameFocused: Bool
+    /// Whether that text box has had the keyboard yet. Losing the keyboard ends the rename, and
+    /// a loss noted before the box ever had it belongs to whatever had it before (as in
+    /// `PlaylistView`'s title box).
+    @State private var renameHadFocus = false
 
     var body: some View {
         // A click on the empty space below the playlists would select none of them, and the
@@ -49,6 +53,13 @@ struct SidebarView: View {
                 Spacer()
             }
             .padding(10)
+        }
+        // A playlist made elsewhere (File > New Playlist, the list's right-click menu), with its
+        // name to type over here.
+        .onReceive(NotificationCenter.default.publisher(for: Self.renameRequest)) { note in
+            if let id = note.object as? Playlist.ID, let playlist = library.playlists.first(where: { $0.id == id }) {
+                beginRename(playlist)
+            }
         }
     }
 
@@ -111,6 +122,7 @@ struct SidebarView: View {
 
     /// A new playlist, selected, with its name ready to type over.
     private func newPlaylist() {
+        commitRename()   // a name still open keeps what was typed
         let id = library.newPlaylist()
         if let p = library.playlists.first(where: { $0.id == id }) { beginRename(p) }
     }
@@ -121,22 +133,51 @@ struct SidebarView: View {
             TextField("Playlist name", text: $draftName)
                 .focused($renameFocused)
                 .onSubmit { commitRename() }
-                .onExitCommand { renamingID = nil }
-                .onChange(of: renameFocused) { focused in if !focused { commitRename() } }
+                .onExitCommand { renamingID = nil; renameHadFocus = false }
+                .onChange(of: renameFocused) { focused in
+                    if focused { renameHadFocus = true } else if renameHadFocus { commitRename() }
+                }
         } else {
             Label(playlist.name, systemImage: "list.bullet.rectangle")
                 .badge(playlist.items.count)
         }
     }
 
+    /// Opens a playlist's name to type over. A name still open on another playlist keeps what
+    /// was typed: clicking + New Playlist mid-rename threw it away, and the new box could open
+    /// without the keyboard (2026-12-04; `PlaylistView.beginEdit` does the same for a title).
     private func beginRename(_ playlist: Playlist) {
+        commitRename()
         draftName = playlist.name
+        renameHadFocus = false
+        // Still true from a box open on another playlist, and setting it true again would move
+        // nothing: the new box would open without the keyboard.
+        renameFocused = false
         renamingID = playlist.id
         DispatchQueue.main.async { renameFocused = true }
     }
 
     private func commitRename() {
-        if let id = renamingID { library.rename(id, to: draftName) }
+        guard let id = renamingID else { return }
         renamingID = nil
+        renameHadFocus = false
+        library.rename(id, to: draftName)
+    }
+}
+
+extension SidebarView {
+    /// Asks the sidebar to open a playlist's name (the notification's object, its id) for typing.
+    static let renameRequest = Notification.Name("DriftcastRenamePlaylist")
+
+    /// Opens a playlist's name in the sidebar to type over, from outside it.
+    static func requestRename(_ id: Playlist.ID) {
+        NotificationCenter.default.post(name: renameRequest, object: id)
+    }
+
+    /// A new playlist, selected, with its name open in the sidebar to type over, wherever it is
+    /// made: + New Playlist, File > New Playlist (⇧⌘N) and the list's right-click menu all do
+    /// this. The last two made a "Playlist 2" with nothing to say so (2026-12-04).
+    @MainActor static func newPlaylist(in library: Library) {
+        requestRename(library.newPlaylist())
     }
 }

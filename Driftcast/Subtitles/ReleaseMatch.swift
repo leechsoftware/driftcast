@@ -4,9 +4,10 @@ import Foundation
 /// Subtitles are timed to one release; another cut or source (a Blu-ray against a streaming
 /// copy with a different intro) can drift out of sync.
 enum ReleaseMatch {
-    /// True when the subtitle's release name is the video's file name, or comes from the same
-    /// release group and source ("…1080p.BluRay.x265-RARBG" and "…720p.BluRay.x264-RARBG"),
-    /// and doesn't name a different film, year, episode or cut.
+    /// True when the subtitle's release name is the video's file name and that name says which
+    /// release it is (a group or a source), or comes from the same release group and source
+    /// ("…1080p.BluRay.x265-RARBG" and "…720p.BluRay.x264-RARBG"), and doesn't name a different
+    /// film, year, episode or cut.
     static func isSameRelease(_ subtitle: String, as video: String) -> Bool {
         let sub = withoutExtension(subtitle), vid = withoutExtension(video)
         let s = MediaTitle.parse(fileName: sub), v = MediaTitle.parse(fileName: vid)
@@ -15,7 +16,11 @@ enum ReleaseMatch {
         // A whole season's pack ("Show.S04.720p…") is not this episode's subtitle, nor a film's.
         if s.isEpisode != v.isEpisode { return false }
         let a = words(sub), b = words(vid)
-        if !a.isEmpty, a == b { return true }
+        // The same name only says "the same release" when the name names one. "Heat (1995)" is
+        // every copy of the film, so a subtitle called that was timed to some other copy, and as
+        // a "same release" it was installed by itself, maybe out of sync (2026-12-04): such a
+        // name is a close match (`closeness`), offered but never installed by itself.
+        if !a.isEmpty, a == b, hasReleaseInfo(sub, a) || hasReleaseInfo(vid, b) { return true }
         // A group puts out many films, and more than one cut of a film.
         let ta = TitleMatch.normalize(s.title), tb = TitleMatch.normalize(v.title)
         guard ta == tb, cut(a) == cut(b) else { return false }
@@ -27,7 +32,8 @@ enum ReleaseMatch {
     /// How near a subtitle that is not for the same release still is, by its name: 1 when it
     /// was taken from the same kind of source as the video (both Blu-ray, both DVD) and names
     /// no other cut, so it is likely in sync, or when no source is given but two or more of
-    /// the release's other words are the video's too (not counting a resolution and codec alone); -1 when it names another source, cut,
+    /// the release's other words are the video's too (not counting a resolution and codec alone),
+    /// or when it is the video's own name with no release in it; -1 when it names another source, cut,
     /// episode or (for a film) year, so it likely isn't; 0 when the names don't say.
     static func closeness(_ subtitle: String, to video: String) -> Int {
         let sub = withoutExtension(subtitle), vid = withoutExtension(video)
@@ -37,6 +43,9 @@ enum ReleaseMatch {
         if s.isEpisode, v.isEpisode, s.season != v.season || s.episode != v.episode { return -1 }
         let a = words(sub), b = words(vid)
         if cut(a) != cut(b) { return -1 }
+        // The video's own name with nothing in it to say which release ("Heat (1995)"): near,
+        // but not the same release (`isSameRelease`), so it is offered and never installed by itself.
+        if !a.isEmpty, a == b { return 1 }
         guard let sa = source(a), let sb = source(b) else {
             // Two shared words, one of them more telling than a resolution or a codec: half the
             // subtitles of a film share "1080p" and "x264" with any copy of it.
@@ -106,6 +115,12 @@ enum ReleaseMatch {
         var found = Set(words).intersection(["extended", "unrated", "uncut", "redux", "directors", "director"])
         if found.remove("director") != nil { found.insert("directors") }
         return found
+    }
+
+    /// Whether a name says which release it is: a release group or a source ("BluRay",
+    /// "WEB-DL", "HDTV"). A resolution and a codec alone don't; most copies share them.
+    static func hasReleaseInfo(_ name: String, _ words: [String]) -> Bool {
+        group(name) != nil || source(words) != nil
     }
 
     /// Where the release was taken from, which decides its timing.

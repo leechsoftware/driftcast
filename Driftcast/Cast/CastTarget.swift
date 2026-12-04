@@ -93,6 +93,8 @@ final class CastTarget: PlaybackTarget {
     private var wokeAt: Date?
     private var localHost: String?
     private var reconnecting = false
+    /// The reconnect loop, whose waits between attempts are cut short at quit (`finishLeaving`).
+    private var reconnectTask: Task<Void, Never>?
     /// The connection being made; everyone who needs one waits for it rather than making another.
     private var connecting: Task<Void, Error>?
     /// Set by `disconnect()`: the controller has let go of this target, nothing more is reported,
@@ -315,8 +317,8 @@ final class CastTarget: PlaybackTarget {
         reconnecting = true
         onStatus?(TargetStatus(state: .idle, reconnecting: true))
         // Holds the target, so that one left meanwhile still makes its one attempt to stop the TV.
-        Task { @MainActor in
-            defer { self.reconnecting = false }
+        reconnectTask = Task { @MainActor in
+            defer { self.reconnecting = false; self.reconnectTask = nil }
             var gone = false
             for attempt in 1...3 {
                 try? await Task.sleep(nanoseconds: UInt64(attempt) * 2_000_000_000)
@@ -350,6 +352,7 @@ final class CastTarget: PlaybackTarget {
     private func reset() {
         heartbeatTimer?.invalidate(); heartbeatTimer = nil
         pollTimer?.invalidate(); pollTimer = nil
+        stopWatchingSubtitleStyle()
         channel?.close()
         channel = nil
         transportID = nil
@@ -531,6 +534,9 @@ final class CastTarget: PlaybackTarget {
             media["textTrackStyle"] = Self.textTrackStyle(scale: SubtitleSize.current)
             message["media"] = media
             message["activeTrackIds"] = [1]
+            watchSubtitleStyle()
+        } else {
+            stopWatchingSubtitleStyle()
         }
 
         let sentAt = Date()
@@ -609,18 +615,56 @@ final class CastTarget: PlaybackTarget {
         command(NS.media, t, p)
     }
 
-    /// White text with a black outline at `scale` times the receiver's normal size.
-    static func textTrackStyle(scale: Double) -> [String: Any] {
-        [
-            "foregroundColor": "#FFFFFFFF", "backgroundColor": "#00000000",
-            "edgeType": "OUTLINE", "edgeColor": "#000000FF",
+    /// White text at `scale` times the receiver's normal size, in the style chosen in Settings
+    /// > Subtitles (2026-12-04; always the outline before): a black outline, or a translucent
+    /// black box behind the text. Every key is sent for both, since the receiver takes the
+    /// style as a whole and a key left out would keep the other style's value.
+    nonisolated static func textTrackStyle(scale: Double, style: CastSubtitleStyle = .current) -> [String: Any] {
+        var s: [String: Any] = [
+            "foregroundColor": "#FFFFFFFF",
             "fontScale": SubtitleSize.normalized(scale), "fontFamily": "Droid Sans",
         ]
+        switch style {
+        case .outline:
+            s["backgroundColor"] = "#00000000"
+            s["edgeType"] = "OUTLINE"
+            s["edgeColor"] = "#000000FF"
+        case .darkBox:
+            s["backgroundColor"] = "#000000BF"   // three quarters opaque
+            s["edgeType"] = "NONE"
+            s["edgeColor"] = "#00000000"
+        }
+        return s
     }
 
     /// The receiver restyles the text track it is showing without reloading the video.
     func setSubtitleScale(_ scale: Double) {
+        if subtitleStyleWatcher != nil { sentSubtitleStyle = CastSubtitleStyle.current }
         mediaCommand("EDIT_TRACKS_INFO", ["textTrackStyle": Self.textTrackStyle(scale: scale)])
+    }
+
+    /// The style the TV's subtitles were last drawn in, while a video with subtitles is loaded.
+    private var sentSubtitleStyle: CastSubtitleStyle?
+    private var subtitleStyleWatcher: NSObjectProtocol?
+
+    /// The subtitle style changed in Settings reaches the TV at once, as the size does. The
+    /// controller passes on only the size, so the target watches the style itself.
+    private func watchSubtitleStyle() {
+        sentSubtitleStyle = CastSubtitleStyle.current
+        guard subtitleStyleWatcher == nil else { return }
+        subtitleStyleWatcher = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
+                                                                      queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, let sent = self.sentSubtitleStyle, sent != CastSubtitleStyle.current else { return }
+                self.setSubtitleScale(SubtitleSize.current)
+            }
+        }
+    }
+
+    private func stopWatchingSubtitleStyle() {
+        if let subtitleStyleWatcher { NotificationCenter.default.removeObserver(subtitleStyleWatcher) }
+        subtitleStyleWatcher = nil
+        sentSubtitleStyle = nil
     }
 
     func play() { mediaCommand("PLAY") }
@@ -657,11 +701,46 @@ final class CastTarget: PlaybackTarget {
     func disconnect() {
         leaving = true
         onStatus = nil
-        if connecting != nil || reconnecting { return }
+        if connecting != nil || reconnecting {
+            if !Self.stillLeaving.contains(where: { $0 === self }) { Self.stillLeaving.append(self) }
+            return
+        }
         endSession()
     }
 
+    /// Targets let go of while their connection was being made or remade, until that has
+    /// stopped whatever it reached on the TV (every way it ends goes through `endSession`).
+    private static var stillLeaving: [CastTarget] = []
+
+    /// At quit (2026-12-04). The process ends as soon as the app delegate returns, cutting off
+    /// a connection still being made: a LAUNCH already sent left the TV on the Default Media
+    /// Receiver, and a video whose connection was being remade played on until the stream
+    /// stalled. So what those targets owe the TV is done now, within `seconds`: a connection
+    /// open and waiting for the player's answer gets it and sends STOP, one being remade
+    /// tries at once rather than after its wait, and one still opening, which has sent
+    /// nothing, is dropped. Whatever is left at the end sends STOP with what it knows. The
+    /// caller then waits for the last frames to leave (`CastChannel.waitForClosing`).
+    static func finishLeaving(within seconds: Double) {
+        guard !stillLeaving.isEmpty else { return }
+        let deadline = Date().addingTimeInterval(seconds)
+        for target in stillLeaving { target.hurry() }
+        while !stillLeaving.isEmpty, Date() < deadline {
+            // The answers come as main-actor tasks, which the run loop carries out.
+            RunLoop.current.run(mode: .default, before: min(deadline, Date().addingTimeInterval(0.05)))
+        }
+        for target in stillLeaving { target.endSession() }
+    }
+
+    private func hurry() {
+        if reconnecting {
+            reconnectTask?.cancel()   // ends its wait; the attempt itself goes ahead
+        } else if channel == nil {
+            endSession()
+        }
+    }
+
     private func endSession() {
+        Self.stillLeaving.removeAll { $0 === self }
         if let sid = appSessionID { command(NS.receiver, "receiver-0", ["type": "STOP", "sessionId": sid]) }
         if let t = transportID { channel?.send(namespace: NS.connection, destination: t, payload: ["type": "CLOSE"]) }
         reset()

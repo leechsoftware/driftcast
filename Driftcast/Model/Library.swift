@@ -10,8 +10,9 @@ struct MediaItem: Identifiable, Codable, Hashable {
     /// The file's name without its extension: "The.Sopranos.S04E07.1080p.BluRay.x265-RARBG".
     var baseName: String { url.deletingPathExtension().lastPathComponent }
     /// What the video is: "The Sopranos", season 4, episode 7. The title corrected by hand
-    /// when there is one, else what the file name says.
-    var parsedTitle: MediaTitle { TitleOverrides.title(for: url) ?? MediaTitle.parse(fileName: baseName) }
+    /// when there is one, else what the file name says, with the show's name from its folder
+    /// when the name starts with the episode's number (`MediaTitle.fullName(of:)`).
+    var parsedTitle: MediaTitle { TitleOverrides.title(for: url) ?? MediaTitle.parse(url: url) }
     /// The name the person typed for the video in the list (right-click > Rename, or a
     /// press held on the title), when they gave it one. It is shown as typed and changes
     /// nothing about what the video is taken to be: details are still looked up by `parsedTitle`.
@@ -29,11 +30,14 @@ struct MediaItem: Identifiable, Codable, Hashable {
 
     init(url: URL) { self.url = url }
 
+    /// A video without its file is no video, and is left out (`Lenient`). What else can't be
+    /// read is made up or dropped (2026-12-04): a new id, a subtitle file left off, rather than
+    /// the row lost with it.
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(UUID.self, forKey: .id)
+        id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
         url = try c.decode(URL.self, forKey: .url)
-        extraSubtitles = try c.decodeIfPresent([URL].self, forKey: .extraSubtitles) ?? []
+        extraSubtitles = LenientSkips.list(URL.self, c, .extraSubtitles, decoder) ?? []
     }
 }
 
@@ -41,6 +45,63 @@ struct Playlist: Identifiable, Codable, Hashable {
     var id = UUID()
     var name: String
     var items: [MediaItem] = []
+}
+
+extension Playlist {
+    /// A playlist keeps the videos that can be read when one of them can't (2026-12-04): one
+    /// bad row set the whole library aside.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = (try? c.decode(UUID.self, forKey: .id)) ?? UUID()
+        name = (try? c.decode(String.self, forKey: .name)) ?? "Playlist"
+        items = LenientSkips.list(MediaItem.self, c, .items, decoder) ?? []
+    }
+}
+
+/// One entry of a saved list, read on its own: an entry that can't be read is nil, and the
+/// entries around it are read all the same. Each one left out is noted in the decoder's
+/// `LenientSkips.key`, so the library can tell and say so.
+struct Lenient<T: Decodable>: Decodable {
+    let value: T?
+
+    init(from decoder: Decoder) throws {
+        do {
+            // Through a container, which reads a URL or a date the way the encoder wrote it.
+            value = try decoder.singleValueContainer().decode(T.self)
+        } catch {
+            value = nil
+            (decoder.userInfo[LenientSkips.key] as? LenientSkips)?.kinds.append(String(describing: T.self))
+        }
+    }
+}
+
+/// The entries `Lenient` left out while one file was read. Used by the one decode that reads
+/// the file, on one thread.
+final class LenientSkips: @unchecked Sendable {
+    static let key = CodingUserInfoKey(rawValue: "com.leechsoftware.driftcast.skipped")!
+    /// The kind of each entry left out: "MediaItem", "WatchProgress".
+    var kinds: [String] = []
+
+    /// The entries of a list that can be read; nil when there is no list. A field that isn't a
+    /// list at all counts as one entry left out.
+    static func list<T: Decodable, K: CodingKey>(_ type: T.Type, _ c: KeyedDecodingContainer<K>, _ key: K, _ decoder: Decoder) -> [T]? {
+        do {
+            return try c.decodeIfPresent([Lenient<T>].self, forKey: key)?.compactMap(\.value)
+        } catch {
+            (decoder.userInfo[Self.key] as? LenientSkips)?.kinds.append(String(describing: T.self))
+            return nil
+        }
+    }
+
+    /// `list` of a dictionary by name.
+    static func map<T: Decodable, K: CodingKey>(_ type: T.Type, _ c: KeyedDecodingContainer<K>, _ key: K, _ decoder: Decoder) -> [String: T]? {
+        do {
+            return try c.decodeIfPresent([String: Lenient<T>].self, forKey: key)?.compactMapValues(\.value)
+        } catch {
+            (decoder.userInfo[Self.key] as? LenientSkips)?.kinds.append(String(describing: T.self))
+            return nil
+        }
+    }
 }
 
 struct WatchProgress: Codable, Hashable {
@@ -132,10 +193,11 @@ final class LibraryFile: @unchecked Sendable {
     /// Moves a file that couldn't be used to a name of its own beside it ("library.unreadable.json",
     /// then "library.unreadable 2.json"), so that nothing written later replaces it, nor an
     /// earlier one set aside. A rename in the same folder, which works on a file that can't
-    /// be read. Answers where it went.
-    static func setAside(_ url: URL) throws -> URL {
+    /// be read. Answers where it went. `copying` leaves the file where it is and puts a copy
+    /// there, named for `why`.
+    static func setAside(_ url: URL, copying: Bool = false, why: String = "unreadable") throws -> URL {
         let fm = FileManager.default
-        let base = url.deletingPathExtension().lastPathComponent + ".unreadable"
+        let base = url.deletingPathExtension().lastPathComponent + "." + why
         var aside: URL
         var n = 1
         repeat {
@@ -143,8 +205,14 @@ final class LibraryFile: @unchecked Sendable {
                 .appendingPathExtension(url.pathExtension)
             n += 1
         } while fm.fileExists(atPath: aside.path)
-        try fm.moveItem(at: url, to: aside)
+        if copying { try fm.copyItem(at: url, to: aside) } else { try fm.moveItem(at: url, to: aside) }
         return aside
+    }
+
+    /// Copies the file as it stands beside it (`setAside(_:copying:why:)`), in its turn with
+    /// the writes, before this copy's list replaces it. Answers where the copy went.
+    func keepCopy(why: String) throws -> URL {
+        try queue.sync { try Self.setAside(url, copying: true, why: why) }
     }
 
     /// The file as it now stands is this copy's doing (it was just moved aside, say).
@@ -237,7 +305,14 @@ final class Library: ObservableObject {
         "h264", "mk3d", "trp", "tp", "wtv", "mp3", "m4a", "flac", "wav", "aac", "ogg", "opus",
     ]
 
+    /// The shape of the saved library this version writes (`Stored.format`). 2 since
+    /// 2026-12-04, when the number was first written; a file without one is 1. A later
+    /// version can tell by it that a file was last written by an earlier one, which drops
+    /// whatever it doesn't know of.
+    nonisolated static let format = 2
+
     private struct Stored: Codable {
+        var format: Int?
         var playlists: [Playlist]
         var progress: [String: WatchProgress]
         var watched: [String]?
@@ -246,6 +321,33 @@ final class Library: ObservableObject {
         var subtitlePicks: [String: String]?
         var convertedByHand: [String]?
         var convertedAfterFailure: [String]?
+
+        init(playlists: [Playlist], progress: [String: WatchProgress], watched: [String], selection: UUID?,
+             subtitlePicks: [String: String], convertedByHand: [String], convertedAfterFailure: [String]) {
+            format = Library.format
+            self.playlists = playlists
+            self.progress = progress
+            self.watched = watched
+            self.selection = selection
+            self.subtitlePicks = subtitlePicks
+            self.convertedByHand = convertedByHand
+            self.convertedAfterFailure = convertedAfterFailure
+        }
+
+        /// Entry by entry (2026-12-04): one that can't be read is left out (`Lenient`), and
+        /// the rest is read, where one field that didn't decode set the whole file aside. Only
+        /// a file with no list of playlists at all is not a library.
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            format = try? c.decodeIfPresent(Int.self, forKey: .format)
+            playlists = try c.decode([Lenient<Playlist>].self, forKey: .playlists).compactMap(\.value)
+            progress = LenientSkips.map(WatchProgress.self, c, .progress, decoder) ?? [:]
+            watched = LenientSkips.list(String.self, c, .watched, decoder)
+            selection = try? c.decodeIfPresent(UUID.self, forKey: .selection)
+            subtitlePicks = LenientSkips.map(String.self, c, .subtitlePicks, decoder)
+            convertedByHand = LenientSkips.list(String.self, c, .convertedByHand, decoder)
+            convertedAfterFailure = LenientSkips.list(String.self, c, .convertedAfterFailure, decoder)
+        }
     }
 
     private var saveWork: DispatchWorkItem?
@@ -293,8 +395,11 @@ final class Library: ObservableObject {
             data = bytes
         }
         let stored: Stored
+        let skips = LenientSkips()
         do {
-            stored = try JSONDecoder().decode(Stored.self, from: data)
+            let decoder = JSONDecoder()
+            decoder.userInfo[LenientSkips.key] = skips
+            stored = try decoder.decode(Stored.self, from: data)
         } catch {
             // Kept aside rather than overwritten by the empty library this run starts with.
             ErrorLog.record("Playlists", "reading them", error: error)
@@ -319,6 +424,54 @@ final class Library: ObservableObject {
         isLoading = true
         selection = stored.selection
         isLoading = false
+        if !skips.kinds.isEmpty {
+            noteSkipped(skips.kinds)
+        } else if (stored.format ?? 1) > Self.format {
+            // Written by a later version, which may keep what this one doesn't know of: the
+            // file is copied as it was before this version first saves over it.
+            let copy = try? file.keepCopy(why: "newer")
+            ErrorLog.record("Playlists", "The saved playlists were written by a later version of Driftcast (format \(stored.format ?? 0)); what this version doesn't know of goes at its next save" + (copy.map { ". The file as it was is kept as \($0.lastPathComponent)." } ?? "."))
+        } else {
+            // Only after a whole file was read: a file read in part leaves out rows whose
+            // place and names must not go with them.
+            prune()
+        }
+    }
+
+    /// Entries that couldn't be read were left out (`Stored.init(from:)`). The file as it was
+    /// is copied beside it, since the next save writes only what was read, the error log says
+    /// what was left out, and the person is told when it was playlists or videos.
+    private func noteSkipped(_ kinds: [String]) {
+        let counts = Dictionary(kinds.map { ($0, 1) }, uniquingKeysWith: +)
+        let what = counts.keys.sorted().map { "\(counts[$0] ?? 0) \($0)" }.joined(separator: ", ")
+        let copy: URL?
+        do {
+            copy = try file.keepCopy(why: "unreadable")
+        } catch {
+            copy = nil
+            ErrorLog.record("Playlists", "copying the file that couldn't all be read", error: error)
+        }
+        ErrorLog.record("Playlists", "Some saved entries couldn't be read and were left out (\(what))." + (copy.map { " The file as it was is kept as \($0.lastPathComponent)." } ?? ""))
+        guard counts["Playlist"] != nil || counts["MediaItem"] != nil else { return }
+        let n = (counts["Playlist"] ?? 0) + (counts["MediaItem"] ?? 0)
+        loadProblem = "Driftcast couldn't read \(n == 1 ? "one of your saved playlists or videos" : "\(n) of your saved playlists or videos"), so \(n == 1 ? "it was" : "they were") left out."
+            + (copy.map { " The file as it was is kept as \u{201C}\($0.lastPathComponent)\u{201D} in Driftcast's folder in Application Support." } ?? "")
+    }
+
+    /// Forgets the settings kept by path for files that are in no playlist: their subtitle pick,
+    /// Convert This Video and the screens they failed on (2026-12-04). Kept while Driftcast
+    /// runs, so that Undo can bring a removed row back with them, they went on growing for
+    /// good. Done at launch, from the playlists alone: a file isn't looked for on disk, since a
+    /// network disk that isn't connected is only away. A video's place, watched mark and the
+    /// names typed for it are kept, so a video removed and added again later comes back as it
+    /// was (the user's call, 2026-12-04).
+    private func prune() {
+        let listed = Set(playlists.lazy.flatMap(\.items).map(\.url.path))
+        subtitlePicks = subtitlePicks.filter { listed.contains($0.key) }
+        convertedByHand = convertedByHand.filter(listed.contains)
+        convertedAfterFailure = convertedAfterFailure.filter { key in
+            key.firstIndex(of: "\n").map { listed.contains(String(key[..<$0])) } ?? false
+        }
     }
 
     /// Coalesces bursts of changes into one write.
@@ -441,7 +594,7 @@ final class Library: ObservableObject {
     /// S4", for The.Sopranos.S04E12), the show when they span seasons, the film's own title, or
     /// what their names share. Nil when they have nothing in common.
     static func playlistName(for files: [URL]) -> String? {
-        let names = files.map { $0.deletingPathExtension().lastPathComponent }
+        let names = files.map(MediaTitle.fullName(of:))
         guard !names.isEmpty else { return nil }
         func shared(_ values: [String?]) -> String? {
             guard let first = values.first ?? nil else { return nil }
@@ -469,7 +622,7 @@ final class Library: ObservableObject {
         let files = Self.expand(urls)
         guard !files.isEmpty else { return [] }
         let name = Self.playlistName(for: files)
-        let spansSeasons = name != nil && Set(files.map { SeriesName.seasonPlaylist(forFileName: $0.deletingPathExtension().lastPathComponent) }).count > 1
+        let spansSeasons = name != nil && Set(files.map(SeriesName.seasonPlaylist(for:))).count > 1
         if let name, !spansSeasons, let existing = playlistIndex(named: name) {
             let id = playlists[existing].id
             let added = add(files, to: id)
@@ -555,7 +708,9 @@ final class Library: ObservableObject {
         guard let id = playlistID ?? selection ?? playlists.first?.id, playlists.contains(where: { $0.id == id }) else { return [] }
         if selection == nil { selection = id }
         let files = Self.expand(urls)
-        let (series, rest) = SeriesName.group(files.map { $0.deletingPathExtension().lastPathComponent })
+        // By the names with the show's name from the folder where the file has none
+        // ("Breaking Bad/Season 1/S01E01 - Pilot.mkv", 2026-12-04).
+        let (series, rest) = SeriesName.group(files.map(MediaTitle.fullName(of:)))
         let before = snapshot
         var added: [MediaItem] = []
         var firstSeriesPlaylist: Playlist.ID?
@@ -568,7 +723,7 @@ final class Library: ObservableObject {
                 playlists[p].items.insert(contentsOf: items, at: i)
                 insertAt = i + items.count
             } else if !items.isEmpty, items.allSatisfy({ item in
-                SeriesName.seasonPlaylist(forFileName: item.baseName)?.compare(playlists[p].name, options: .caseInsensitive) == .orderedSame
+                SeriesName.seasonPlaylist(for: item.url)?.compare(playlists[p].name, options: .caseInsensitive) == .orderedSame
             }) {
                 playlists[p].items = Self.merged(items, into: playlists[p].items)
             } else {
@@ -610,7 +765,7 @@ final class Library: ObservableObject {
             for file in rest.map({ files[$0] }) {
                 // An episode on its own joins its season's playlist when there is one. A
                 // playlist isn't made for one video: without one it stays where it was dropped.
-                guard let name = SeriesName.seasonPlaylist(forFileName: file.deletingPathExtension().lastPathComponent),
+                guard let name = SeriesName.seasonPlaylist(for: file),
                       let home = playlists.firstIndex(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }),
                       home != target else { staying.append(file); continue }
                 if !playlists[home].items.contains(where: { $0.url == file }) {
@@ -646,7 +801,7 @@ final class Library: ObservableObject {
     /// mixes seasons is left as it is.
     private func nameBySeason(show: String) {
         guard let i = playlists.firstIndex(where: { $0.name.compare(show, options: .caseInsensitive) == .orderedSame }) else { return }
-        let seasons = Set(playlists[i].items.map { MediaTitle.parse(fileName: $0.baseName).season })
+        let seasons = Set(playlists[i].items.map { MediaTitle.parse(url: $0.url).season })
         guard seasons.count == 1, let only = seasons.first, let season = only else { return }
         let name = "\(playlists[i].name) S\(season)"
         guard !playlists.contains(where: { $0.name.compare(name, options: .caseInsensitive) == .orderedSame }) else { return }
@@ -668,7 +823,8 @@ final class Library: ObservableObject {
     /// Remove Missing Videos: the rows of a playlist whose file is gone from a disk that is
     /// connected (deleted, or moved or renamed in the Finder). A file on a disk that isn't
     /// connected is only away, and stays listed. A removed video's place and watched mark are
-    /// kept, for when it comes back. Answers the rows removed.
+    /// kept, so it comes back as it was if it is found and added again.
+    /// Answers the rows removed.
     @discardableResult
     func removeMissing(from playlistID: Playlist.ID) -> [MediaItem] {
         guard let i = playlists.firstIndex(where: { $0.id == playlistID }) else { return [] }
@@ -773,6 +929,10 @@ final class Library: ObservableObject {
             convertedByHand.remove(path)
         }
         convertedAfterFailure = convertedAfterFailure.filter { key in !gone.contains { key.hasPrefix($0 + "\n") } }
+        // Nor its corrected title or typed name (2026-12-04). Only here: a row taken out of a
+        // playlist keeps them, for when it is added again.
+        TitleOverrides.forget(paths: gone)
+        objectWillChange.send()   // rows read names as they draw
         // The files are in the Trash, which Edit > Undo here can't bring back; the steps
         // before are forgotten too, since undoing one would list the trashed files again.
         undoManager?.removeAllActions(withTarget: self)
@@ -829,6 +989,11 @@ final class Library: ObservableObject {
         noteNameUndo(old, for: url)
     }
 
+    /// Posted, with the video's URL as its object, when Edit > Undo or Redo puts back a video's
+    /// name, so that the player shows it too (`PlaybackController.nameChanged`; the window passes
+    /// it on). A rename in the list tells the player itself (2026-12-04).
+    nonisolated static let nameRestored = Notification.Name("DriftcastVideoNameRestored")
+
     /// Edit > Undo after a rename: the name the video had before, and Redo the one after.
     private func noteNameUndo(_ name: String?, for url: URL) {
         guard let undoManager else { return }
@@ -836,6 +1001,7 @@ final class Library: ObservableObject {
             let now = TitleOverrides.name(for: url)
             TitleOverrides.setName(name, for: url)
             library.objectWillChange.send()
+            NotificationCenter.default.post(name: Library.nameRestored, object: url)
             library.noteNameUndo(now, for: url)
         }
         undoManager.setActionName("Rename")
@@ -864,15 +1030,21 @@ final class Library: ObservableObject {
 
     private func restore(_ earlier: Snapshot, action: String) {
         let now = snapshot
-        // Subtitles attached since then (found or downloaded as a video played) stay attached.
-        var attached: [MediaItem.ID: [URL]] = [:]
-        for item in playlists.lazy.flatMap(\.items) where !item.extraSubtitles.isEmpty { attached[item.id] = item.extraSubtitles }
+        // A video's subtitle files are as they are now, whatever Undo puts back: ones attached
+        // since then (found or downloaded as a video played) stay attached, and ones taken off
+        // since stay off. Undo had put back a subtitle removed after the change it took back
+        // (2026-12-04). Attaching and removing go to every row of the file, so the file's rows
+        // now say it; a row that comes back for a file no longer listed keeps what it had.
+        var current: [URL: [URL]] = [:]
+        for item in playlists.lazy.flatMap(\.items) {
+            var files = current[item.url] ?? []
+            for subtitle in item.extraSubtitles where !files.contains(subtitle) { files.append(subtitle) }
+            current[item.url] = files
+        }
         playlists = earlier.playlists.map { playlist in
             var playlist = playlist
             for i in playlist.items.indices {
-                for subtitle in attached[playlist.items[i].id] ?? [] where !playlist.items[i].extraSubtitles.contains(subtitle) {
-                    playlist.items[i].extraSubtitles.append(subtitle)
-                }
+                if let files = current[playlist.items[i].url] { playlist.items[i].extraSubtitles = files }
             }
             return playlist
         }

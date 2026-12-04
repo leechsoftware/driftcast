@@ -17,13 +17,16 @@ enum SeriesName {
     }
 
     /// Where the show's name ends and the episode starts: S01E02, S1 E11, 1x02, Season 1,
-    /// Episode 3, Ep 3, E03, Part 2, and the " - 03" used by fan releases.
+    /// Episode 3, Ep 3, E03, Part 2, and the " - 03" used by fan releases. Since 2026-12-04 also
+    /// two episodes in one file ("S02E12E13", "S02E12-E13"), and the "[01]" of fan releases
+    /// (`MediaTitle`'s markers say the same).
     private static let markers: [NSRegularExpression] = [
-        #"\bS\d{1,2}\s*[-x]?\s*E\d{1,3}\b"#,
+        #"\bS\d{1,2}\s*[-x]?\s*E\d{1,3}(?:(?:-?E\d{1,3})+|-\d{1,3})?\b"#,
         #"\b\d{1,2}x\d{2,3}\b"#,
         #"\bSeason\s*\d{1,2}\b"#,
         #"\b(?:Episode|Ep|E|Part|Pt|Chapter|Volume|Vol|Disc|CD)\s*#?\d{1,4}\b"#,
         #"\s[-–]\s*\d{1,4}\b"#,
+        #"\s*\[\d{1,3}(?:v\d{1,2})?\](?=\s*$|\s*[\[\(])"#,
     ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
 
     /// File name (no extension) with dots and underscores as spaces and release-group tags
@@ -103,6 +106,12 @@ enum SeriesName {
     static func seasonPlaylist(forFileName name: String) -> String? {
         guard let show = title(fromFileName: name), let season = MediaTitle.parse(fileName: name).season else { return nil }
         return Group(show: show, season: season, members: []).title
+    }
+
+    /// `seasonPlaylist(forFileName:)` of a file, whose name may leave its show to its folder
+    /// ("Breaking Bad/Season 1/S01E01 - Pilot.mkv" is in "Breaking Bad S1", 2026-12-04).
+    static func seasonPlaylist(for url: URL) -> String? {
+        seasonPlaylist(forFileName: MediaTitle.fullName(of: url))
     }
 
     /// Splits a batch of file names into shows (two or more files each) and everything else.

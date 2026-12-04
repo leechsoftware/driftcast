@@ -28,6 +28,18 @@ class MKVTrackParser: MKVFileHandler {
     /// megabyte and a VobSub picture under 64 KB, so anything near this is damage.
     private static let blockLimit = 32 << 20
 
+    /// The most all of a read's packed blocks may unpack to together, and the most one track's
+    /// rewrapped data may hold. A film's picture track is tens of megabytes. A few kilobytes of zlib
+    /// unpack to a 32 MB block, and with no total a file of such blocks filled memory; past either
+    /// limit the read stops and keeps the track as read so far (2026-12-04).
+    private static let unpackLimit = 512 << 20
+    private static let trackLimit = 512 << 20
+
+    /// Bytes unpacked from zlib so far in this read, failed blocks included, against `unpackLimit`.
+    private var unpacked = 0
+    /// Set once a limit is reached: the remaining clusters aren't read.
+    private var stopped = false
+
     /// How a track's blocks were packed by the muxer (Matroska's ContentEncodings).
     enum Packing {
         case zlib
@@ -65,6 +77,8 @@ class MKVTrackParser: MKVFileHandler {
     /// to burning the subtitle in, and throws `CancellationError` when its task is canceled mid-file.
     func parseTracks(for codecs: [String], onlyAt position: Int? = nil) throws {
         tracks = []
+        unpacked = 0
+        stopped = false
         let segment = try findSegment()
 
         var entries: [TrackEntry]?
@@ -223,13 +237,14 @@ class MKVTrackParser: MKVFileHandler {
         }
     }
 
-    /// Undoes the track's packing for data in `scope` (1 for blocks, 2 for CodecPrivate).
-    private static func unpack(_ data: Data, for entry: TrackEntry, scope: UInt64) throws -> Data {
+    /// Undoes the track's packing for data in `scope` (1 for blocks, 2 for CodecPrivate). `spent`
+    /// adds up what zlib unpacked, whether or not the block then turned out whole.
+    private static func unpack(_ data: Data, for entry: TrackEntry, scope: UInt64, spent: inout Int) throws -> Data {
         var data = data
         for encoding in entry.encodings where encoding.scope & scope != 0 {
             switch encoding.packing {
             case .zlib:
-                data = try zlibInflate(data, limit: blockLimit)
+                data = try zlibInflate(data, limit: blockLimit, spent: &spent)
             case .headerStripping(let header):
                 data = header + data
             case .unsupported(let method):
@@ -246,7 +261,8 @@ class MKVTrackParser: MKVFileHandler {
     /// The VobSub index for a track: the header lines from CodecPrivate (palette, size), one language
     /// section, and the time and place of each picture.
     private static func indexText(for entry: TrackEntry, lines: [String]) -> String {
-        let header = entry.codecPrivate.flatMap { try? unpack($0, for: entry, scope: 2) }.map(text) ?? ""
+        var spent = 0
+        let header = entry.codecPrivate.flatMap { try? unpack($0, for: entry, scope: 2, spent: &spent) }.map(text) ?? ""
         let kept = header.split(whereSeparator: \.isNewline).filter { line in
             !["id:", "langidx:", "timestamp:", "#"].contains { line.hasPrefix($0) }
         }
@@ -262,7 +278,7 @@ class MKVTrackParser: MKVFileHandler {
     private func readClusters(from start: UInt64, segmentEnd: UInt64, wanted: [Int: TrackEntry],
                               into buffers: inout [Int: TrackBuffer]) throws {
         seek(to: start)
-        while let element = try nextElement(before: segmentEnd) {
+        while !stopped, let element = try nextElement(before: segmentEnd) {
             if Task.isCancelled {
                 throw CancellationError()
             }
@@ -329,10 +345,16 @@ class MKVTrackParser: MKVFileHandler {
         }
         let frameStart = block.start + UInt64(numberLength + 3)
         guard block.end - frameStart <= UInt64(Self.blockLimit) else { return }
+        guard !stopped else { return }
+        guard unpacked < Self.unpackLimit, (buffers[entry.number]?.data.count ?? 0) < Self.trackLimit else {
+            logger.warning("Stopping the read of track \(entry.number): more subtitle data than any real track holds")
+            stopped = true
+            return
+        }
         seek(to: frameStart)
         let frame: Data
         do {
-            frame = try Self.unpack(read(Int(block.end - frameStart)), for: entry, scope: 1)
+            frame = try Self.unpack(read(Int(block.end - frameStart)), for: entry, scope: 1, spent: &unpacked)
         } catch let error as macSubtitleOCRError {
             // One damaged block costs one picture, not the track.
             logger.warning("Skipping a subtitle block on track \(entry.number): \(String(describing: error))")

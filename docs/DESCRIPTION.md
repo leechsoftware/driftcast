@@ -51,12 +51,23 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   main window is dragged the video window moves the same distance, so the two stay
   together (a resize moves nothing). A video window in the Dock, in full screen or on
   another desktop is left where it is. It is still an ordinary window: it doesn't float
-  over other apps, and can be dragged anywhere by its own title bar.
+  over other apps, and can be dragged anywhere by its own title bar. Since 4 December 2026 a
+  place it was dragged to is given up once the window is mostly off the screens (more than
+  half, as on a display since unplugged), and it opens beside the main window again; and the
+  half-size window opened while casting goes beside the main window too, where it used to
+  open over it (it was held to this Mac's 480 by 270 minimum, which no side had room for).
 - Finds Chromecasts automatically by Bonjour, tells screens from speakers by the device's own
   capability flags, and reconnects after a Wi-Fi dropout (three attempts over about twelve
   seconds), resuming where it was. When five seconds of searching find none, the list says
   "None found on this network" rather than searching on; a Chromecast that turns on later
-  still appears as soon as it answers.
+  still appears as soon as it answers. A search that fails (as when macOS restarts its
+  Bonjour service) starts again by itself after 2 seconds, then 4, doubling up to 60 (since
+  4 December 2026; it stayed failed until Driftcast was reopened).
+- **Remembers the Chromecast** (since 4 December 2026): the Chromecast picked last is chosen
+  again when the search finds it after launch, but only before anything has played or
+  another output was picked, so a TV turned on later doesn't take over. Choosing it doesn't
+  wake the TV; the connection is made when something plays. Picking This Mac or AirPlay, or
+  Disconnect, forgets it (`PlaybackController.restoreRememberedOutput`, `Prefs.lastCastDevice`).
 - Shows the video's poster frame on the Chromecast while it loads and when paused.
 - Warns when an AirPlay TV has connected but cannot fetch the video from the Mac (firewall,
   VPN or different networks), with a button to the Network settings.
@@ -88,7 +99,10 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **Keeps the Mac cool and the disk free:** ffmpeg runs about five minutes ahead of the player
   and is then frozen until the player catches up; the temporary converted pieces that have
   been played are cleared from the system temp folder, so even a long film never needs room
-  for a full copy. The video file itself is never touched.
+  for a full copy. The video file itself is never touched. When the device fails to play the
+  video, or a Chromecast is stopped from elsewhere, the conversion is stopped and its pieces
+  deleted at once (since 4 December 2026; ffmpeg went on to five minutes ahead, and that much
+  disk stayed taken until the next video).
 - **Deinterlacing** (bwdif) for interlaced DVD, broadcast and camcorder video; frame rates above
   60 are capped at 60; audio above 48 kHz is resampled for AAC; phone video keeps its rotation.
 - **Transport streams** (.ts, .m2ts) and recordings whose clock doesn't start at zero play and
@@ -106,6 +120,10 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   automatically.
 - **Volume booster** (dynamic range normalizer plus a limiter), **downmix to stereo**, and an
   **audio delay** adjustable from −2 s to +2 s in 0.05 s steps, each applied in the conversion.
+  Since 4 December 2026 the three are kept for each screen (this Mac, AirPlay, or each
+  Chromecast; `screenKey`) and taken up when a video next loads on that screen, so a delay
+  set for Bluetooth speakers isn't set again at every launch; before, they went back to off
+  at each launch (`PlaybackController.keepOptions`/`takeUpOptions`, `Prefs.audioAdjustments`).
 - Honors each device's published limits: the original Chromecasts get at most 1080p at 30
   frames per second (720p above that) and H.264 level 4.1; Nest Hubs get 720p; Chromecast HD
   gets 1080p with HEVC and HDR; Ultra, Google TV and TVs with Cast built in get 4K, HEVC, VP9
@@ -134,7 +152,12 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   the season and episode number, the episode's name (since 1.1.2 on its own line under
   them, not after a colon), air date, still and synopsis. Since 1.1.3 an episode's still
   sits at the top, above the show's poster, and the panel is open every time Driftcast
-  starts (it can be closed for the session). The ratings sit at the right edge beside the
+  starts (it can be closed for the session). Since 4 December 2026 it shows only a video in
+  the playlist on screen: switching playlists or clearing the selection sends it back to the
+  playing video, and Add Subtitle File…, Find Subtitles Online… and ⌘I follow it (they went on
+  with a video selected in the other list). It also reads the disk (the file's size and date,
+  the subtitle files beside it) away from the main thread, so a network disk that has gone to
+  sleep can't freeze the window. The ratings sit at the right edge beside the
   year and genre lines (`TitleFactsRow`; the user's request, 2026-11-22: they had a row of
   their own under the captions line); the genres keep to one line, a list too long for the room being cut
   short with "…" (the whole list is in its tooltip), so the ratings stay beside the text
@@ -159,7 +182,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   poster takes the top again. The main window opens 980 by 746
   points the first time (670 high in 1.1.2, 620 before), so that the panel shows an
   episode's still, the show's poster and the title lines under it without scrolling; after
-  that macOS remembers the size. The
+  that macOS remembers the size. With the panel shown the window can't be narrower than 960
+  points (820 without it), and a narrower one is widened when the panel is shown, at launch
+  included (since 4 December 2026; at 820 a video's name had about 50 points). The
   panel's own header has a button that folds it away (⌥⌘I brings it back; ⌘I, which
   opened the panel until 1.1.3, now opens the Details window described below). It is a
   fixed-width column inside the window, so opening it never makes the window bigger; the
@@ -182,15 +207,20 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   "Automatically install subtitles" on, as it is unless turned off, an exact or same-release
   match (the green ones, made for this file or its release, so they should be in sync) isn't
   offered at all. It is downloaded and added by itself as soon as the lookup finds it
-  (`OnlineSubtitleLookup.installIfWanted`), once a run per video: the pill reads
+  (`OnlineSubtitleLookup.installIfWanted`), once a run per video, but since 4 December 2026
+  only for the video playing or starting to play: a video only selected in the list shows
+  its match with Add now, which uses none of the day's downloads until clicked, and gets it
+  by itself when it is played (arrowing down a folder had spent the day's downloads before
+  the film that was then played). Nothing is installed by itself once the day's downloads
+  are known to be used up. The pill reads
   "Installing automatically…" while it downloads, then "Installed automatically" under
   "Closed Captions: English". A close match is still offered as before. Once subtitles from
   OpenSubtitles are on the video, by themselves or by "Add now", Add Them or a menu, the
   button at the end of the line is **Remove**, which takes them off; after that, nothing is
   installed by itself for that video again, and the next match found is offered instead.
   A failed download (no downloads left today, no network, a firewall such as LuLu) leaves the
-  offer for a click, and is tried again by itself when the video is shown again or opened in
-  the player, 20 seconds or more later (only once a run until 2026-12-02). The "found, add
+  offer for a click, and is tried again by itself, 20 seconds or more later, when the video
+  is opened in the player or shown again while it plays (only once a run until 2026-12-02). The "found, add
   them?" bubble doesn't open by itself for such a match while the setting is on. Subtitles installed by themselves come on, as ones added by hand
   do, whatever the "Turn on" rules say (during playback at once): they are in the Settings
   language, which is the one to choose. For a few hours they followed the rules instead, and on a
@@ -199,11 +229,15 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   in `online-subtitles.json`. The setting is a switch of its own in Settings > Subtitles,
   below the rules, with one line under it, and **Install Automatically** is a checkmark item
   in the Subtitles menu, the details panel's captions menu, and the video window's and
-  playback bar's subtitle menus; turning it on installs what was already found.
+  playback bar's subtitle menus; turning it on installs what was already found. Since 4
+  December 2026 the item is grayed out in all of these menus, as the Settings switch is,
+  while "I don't care about subtitles" is on or the build has no OpenSubtitles access.
 - The foot of the panel is the **closed captions section**, in the same tint so it stands out:
   the languages the video has, the crossed-out note when yours is missing, a menu of every
   track and subtitle file with a button that turns the chosen one on while the video plays
-  (or starts a video that isn't playing with it). When the video has no captions at all, the
+  (or starts a video that isn't playing with it). A choice made there applies only to the
+  video it was made for (since 4 December 2026; Off picked for a video whose file turned out
+  to be missing went on to the next video played). When the video has no captions at all, the
   section instead offers **Find Subtitles Online…** (prominent; one step — pick a result and
   it downloads and comes on) beside Add Subtitle File…; without a key, Find opens the steps
   to get one and the search follows once it is entered. Both are also in the track menu.
@@ -251,14 +285,29 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   window's title, the TV's pause and seek panel (as its one line) and the watched list, and
   it heads the details panel when nothing was found online. A Chromecast keeps the name it
   was sent until the video is next started. The name is kept by the file's path, so it is the
-  same in every playlist. It says only what to call the video: the file is not renamed, and
+  same in every playlist. Since 4 December 2026 Delete File forgets it, and a title corrected
+  by hand, so that a file put at the same path later isn't shown by the deleted one's name;
+  taking a row out of a playlist keeps them. It says only what to call the video: the file is not renamed, and
   details, posters and subtitles are still looked up by the title read from the file name or
   corrected by hand. Nothing typed, or the name the video has anyway, gives it back the name
   made from its file. A press with Shift, Command, Option or Control held, a double-click,
   and a press that moves more than 4 points (a drag) never open the text box.
 - Titles are read from file names: "Heat.1995.1080p.BluRay.x264" is Heat (1995);
-  "Sopranos.S1.E11", "Show.S02E05", "Series 3x07" and "Episode 4" are episodes. A result must
-  match the title (and the year, when both are known) or it is not shown. Until 1.1.5 build 15
+  "Sopranos.S1.E11", "Show.S02E05", "Series 3x07" and "Episode 4" are episodes. Since 4
+  December 2026 also two episodes in one file ("S02E12E13", "S02E12-E13", "S02E12-13"),
+  shown as "S2 E12–13" and "Season 2, Episodes 12–13" (the lookup asks for the first; they
+  were taken for a film), and a fan release's number in square brackets after the title
+  ("Show [01]" reads "Show E1", looked up as season 1; a four-digit "[2019]" stays a year).
+  A file named only by its episode number ("S01E01 - Pilot.mkv", "1x01", "E05") takes its
+  show's name from its folder, or from the folder above when that one is a season's
+  ("Season 1", "Series 2", "S01", "Specials"), which also gives the season to a name that has
+  none; Downloads, Desktop, Documents, Movies, Videos and other folders for videos of every
+  kind, home folders and the top of a disk don't count as a show's name. Read alone, such a
+  name was a film called "S01E01 - Pilot". A result must
+  match the title (and the year, when both are known) or it is not shown. Since 4 December
+  2026 a title with no episode number takes a TVmaze show only of its exact name, so a film
+  is no longer given a show that merely shares part of its name ("Christmas 2019" took
+  whichever "Christmas …" show began within a year). Until 1.1.5 build 15
   "Not this title? Search again…" (or "Search by Title…") let you correct the title and
   year; it was taken out, with its search, at the user's word (a correction made before
   still counts). When nothing is found, the panel says nothing about it (it said "No
@@ -282,9 +331,14 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   Refresh.
 - The film's or show's name at the top of the panel is 20 points, semibold (17 until 1.1.5
   build 15), on one line: a long name is drawn smaller until it fits, down to half size.
-- Rows look up their details as soon as they appear. A video played the moment it is added
+- Rows look up their details as soon as they appear. Since 4 December 2026 the selected
+  video's and the playing one's requests go before the rows', and a show is searched for
+  once, not once for each of its episodes, the answer kept an hour. A video played the moment it is added
   waits up to six seconds for that lookup, so the title card and the Chromecast's screen get
   the real poster rather than a frame; the lookup carries on in the background either way.
+  Since 4 December 2026 a video no longer waits for its poster (the film's, or a frame of the
+  video) as it starts: only the title card and a Chromecast wait for it, and a frame grab
+  gives up after 15 seconds, so a disk that stopped answering can't hold up every start.
 - Playlist rows show a film's year ("1995") or, for an episode, its name and the year it was
   first shown ("Pine Barrens · 2001"; the number is already in the title line). Until 1.1.2
   a row also showed the first review score ("IMDb 8.3", "TVmaze 8.8"); scores are now in the
@@ -300,7 +354,18 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   no card, so the TV does not switch picture modes twice.
 - Only the title and year are sent, never the file; results and artwork are cached, the
   services are asked no faster than they allow, and "Look up posters and details online" in
-  Settings turns the whole feature off.
+  Settings turns the whole feature off. Names that cameras, phones and the screen recorder
+  give their files ("IMG_2019.MOV", "Screen Recording …") are never sent; since 4 December
+  2026 neither are iPhone screen recordings (RPReplay), WhatsApp videos, Samsung camera names
+  ("20240102_103015"), Zoom recordings or Telegram videos, nor a name with no letters in it
+  unless it has a year or an episode number or is a single number of up to four digits
+  ("1917"), nor a name that is only an episode number in a folder that doesn't name its show.
+  Since the same day, details found are asked for again after 30 days (after 3 for an
+  episode found with no name or air date), a TVmaze match made while Wikipedia couldn't be
+  asked is asked again an hour later instead of being kept for good, and an error answer
+  from Wikipedia, Wikidata or TVmaze counts as a failure to retry, not as "not found". The
+  requests say "Driftcast/<version> (https://github.com/leechsoftware/driftcast)" as their
+  User-Agent, as Wikimedia's policy asks.
 
 ### Subtitles
 - Subtitle tracks inside the file in every text format FFmpeg knows (SRT, ASS/SSA, WebVTT,
@@ -309,13 +374,20 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - Subtitle files next to the video are found automatically when their name is the video's
   name, or goes on from it with a language, a flag or the video's own extension (`Movie.srt`,
   `Movie.en.srt`, `Movie.en.forced.srt`, `Movie.mkv.srt`); "Alien" does not take
-  "Aliens.en.srt". The language and "forced" are read from the end of the name. Since 1.1.3
+  "Aliens.en.srt". The language and "forced" are read from the end of the name; since 4
+  December 2026 "forced" counts only among the flag parts after the video's name, so the
+  subtitles of "Forced Vengeance (1982)" aren't all taken for forced ones. Since 1.1.3
   a `Subs` or `Subtitles` folder beside the video is searched too: a folder there named
   after the video, files there named after it, and everything in it when the video is the
   only one in its folder. Legacy Windows-1252 files are read correctly.
 - **Any text encoding:** subtitle files are read as UTF-8, UTF-16 or UTF-32 (with or without a
   byte-order mark), or in the legacy code page their language used (Cyrillic, Central European,
   Greek, Turkish, Hebrew, Arabic, Vietnamese, Thai, Japanese, Chinese, Korean, Western).
+  Since 4 December 2026 a file with a byte-order mark but one bad byte (or a last byte cut
+  off) is read anyway, the way a file without a mark is, where it was refused; and a file
+  that is nearly all UTF-8 (at least ten well-formed multi-byte sequences for each bad byte)
+  is read as UTF-8 with the bad bytes replaced, instead of as Windows-1252, which turned "é"
+  into "Ã©".
 - Any subtitle file can be added by hand (SRT, ASS, VTT, SUP, IDX/SUB); it is remembered for
   that video.
 - **Picture subtitles become text:** Blu-ray PGS and DVD VobSub subtitles inside an MKV, or as
@@ -385,16 +457,23 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   subtitle menus, and the slider in Settings. A change applies at once: this Mac redraws the
   line already on screen at the new size (the player otherwise applies a new size only from
   the next line), and a Chromecast is told the new text style without reloading the video
-  (white text with a black outline). An AirPlay TV draws subtitles with its own caption
+  (in the style below). An AirPlay TV draws subtitles with its own caption
   settings and ignores the size, so while AirPlaying the size controls are hidden from the
   menus and a line in their place says to change it in the TV's caption settings; the
   Settings slider stays.
+- **Subtitle style on Chromecast** (since 4 December 2026), in Settings > Subtitles: Outline
+  (white text with a black outline, the default and the only look before) or Dark Box (white
+  text on 75% black). A change reaches a TV that is playing at once, without reloading the
+  video, as the size does. AirPlay TVs use their own caption style, and this Mac its own.
 - **OpenSubtitles.com search** built in: searches by the file's hash and by title, shows
   language and download count, downloads as SRT and turns the subtitle
   on. Results made for this video are tagged and listed first: **EXACT** when OpenSubtitles
   matched the file's hash, **MATCH** when the subtitle's release name is the file's own or
   comes from the same release group and source (and names no other year or episode; in
-  1.1.1 also no other film or cut, and not a whole season's pack). The
+  1.1.1 also no other film or cut, and not a whole season's pack). Since 4 December 2026 the
+  file's own name counts only when it says which release it is (a group or a source): a
+  subtitle named "Heat (1995)" for a video of that name is CLOSE, offered but never installed
+  by itself, since it was timed to some copy of the film. The
   automatic search therefore downloads a matching subtitle first. After those (new in
   1.1.4) come ones tagged **CLOSE**: not this release, but with a name near the video's.
   That is one taken from the same kind of source (both Blu-ray, both DVD, both TV, both
@@ -411,7 +490,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   2026-11-21). **Looked up by itself** (new in 1.1.4): a video with no captions in the subtitle
   language is searched for on OpenSubtitles as soon as the details panel shows it or it
   starts playing (searches cost nothing; downloads do, so nothing was downloaded until asked,
-  until "Automatically install subtitles" came in with 1.1.6).
+  until "Automatically install subtitles" came in with 1.1.6, and since 4 December 2026 only
+  for the video playing).
   When something is found, a pill beside "No closed captions" in the details panel and in the
   video window (whose captions bar then shows for that video) says how good a match it is:
   "Exact match found" (with a gold star on each side) or "MATCH Found online" (a same-release match; "Same release found" until 2026-12-01) in green, "Close match found" in blue. Only
@@ -434,7 +514,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   panel's captions line the pill sits on its own line under "No closed captions". Lookups
   are kept in `online-subtitles.json`: a subtitle worth offering for 30 days, nothing (or
   nothing worth offering) for 3; a search that failed is tried again the next time the video
-  is shown. With "I
+  is shown. Since 4 December 2026 each lookup also keeps the video file's size and date, so a
+  file replaced at the same path is looked up again; of the lookups kept before then, only
+  exact (hash) matches are looked up again. With "I
   don't care about subtitles" on, nothing is looked up or offered. **Remove Subtitle** (new in
   1.1.4, the user's request: one that wasn't in sync could only be turned off and stayed in
   the video's menus for good): a submenu in the Subtitles menu, the details panel's captions
@@ -461,7 +543,11 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   screen, button or setting about keys. The key is built in from the builder's keychain, never
   kept in the repository or as plain text in the app (SHIPPING.md section 2a). OpenSubtitles
   counts downloads per network address; a refused key shows as "OpenSubtitles isn't answering
-  Driftcast right now" and is logged.
+  Driftcast right now" and is logged. Since 4 December 2026, when OpenSubtitles answers 429
+  (too many requests) or a 5xx error, Driftcast sends it nothing for as long as its
+  Retry-After asks, else 60 seconds (never under 5 seconds or over an hour), and every search
+  and download in that time fails at once with "OpenSubtitles is busy. Try again in a
+  minute." or "OpenSubtitles is busy. Try again after <time>."
 
 ### Playlists and library
 - Any number of named playlists in a sidebar; rename, delete, add videos or folders to each.
@@ -485,7 +571,10 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **A playlist for each season** (new in 1.1.2): the show's episodes are split by season, so
   dropping or opening seasons 1 and 2 of a show makes "Sopranos S1" and "Sopranos S2", each in
   episode order, with season 1 shown. A single season still gets its season in the name, so a
-  later season lands beside it and not in it. Episodes whose names carry no season number
+  later season lands beside it and not in it. Since 4 December 2026 an episode named only by
+  its number ("Breaking Bad/Season 1/S01E01 - Pilot.mkv") is read with its folder's show
+  name (see "Titles are read from file names" above) and joins that season's playlist.
+  Episodes whose names carry no season number
   (`Episode 4`, names that differ only by a number) stay in one playlist named after the
   show. One episode added on its own stays where it is dropped, since a playlist isn't made
   for a single video, unless its season already has a playlist, which it then joins. Since
@@ -514,8 +603,12 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - Under "Nothing playing" the playback bar says "Double-click a video to play it" (it said
   "Not playing" until 1.1.3, the same thing twice).
 - Resume where you left off (positions saved every five seconds and on quit); "Play from
-  Beginning" clears the position; mark videos watched or unwatched by hand.
+  Beginning" clears the position; mark videos watched or unwatched by hand. On this Mac and
+  AirPlay a resumed video starts at the saved spot or the keyframe just before it (since 4
+  December 2026; it could jump ahead to the next keyframe, skipping part of the film).
 - Autoplay of the next video in the playlist; Next and Previous buttons and shortcuts.
+- **Repeat Playlist** (since 4 December 2026), a checkmark item in the Playback menu: after
+  the last video the first plays again, and Next on the last video goes to the first.
 - Reorder by drag, move videos between playlists, take videos out of a playlist with the Delete
   key or the right-click menu (the file stays where it is), or delete a video's file from the
   right-click menu after confirming; remove with the Delete key or the right-click
@@ -535,8 +628,16 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   Settings > General) is how it comes out. The two files 1.1.1 put in Movies are taken in and
   removed when the app opens; one edited so that it can't all be read is moved into the data
   folder whole instead of being deleted. Out of sight is not locked: the file is plain JSON.
+- **Clearing the list** (since 4 December 2026): Clear…, beside Export… in Settings >
+  General, asks "Do you really want to clear the list of videos you watched?" ("Every video
+  is taken off the list. This can't be undone.") with Clear List and Cancel. It empties the
+  watched list and the copies kept beside it (of lists that couldn't all be read, and of
+  1.1.1's), not the playlists' watched marks or resume points.
 - **Undo** (new in 1.1.3): Edit > Undo (⌘Z) takes back Remove, Move, Sort, Rename, Add
-  Videos, and New and Delete Playlist, and Redo puts them back.
+  Videos, and New and Delete Playlist, and Redo puts them back. Since 4 December 2026 Undo no
+  longer brings back a subtitle file removed after the change it takes back, and Undo or Redo
+  of a rename also updates the playback bar, the video window's title, Now Playing and the
+  TV, as Rename does.
 - **Missing videos** (new in 1.1.3): a video whose file is gone says so in its row, checked
   off the main thread so a disk that has stopped answering can't freeze the list, and again
   when Driftcast comes to the front. Right-click > Locate… points one at its file's new
@@ -560,11 +661,17 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **Saved playlists that can't be read** (since 1.1.3) are never replaced: the list starts
   empty, and the first change moves the unreadable file aside as `library.unreadable.json`
   before anything is saved. The same goes for corrected titles, typed names and the watched
-  list.
+  list. Since 4 December 2026 one damaged entry no longer sets the whole file aside: the rest
+  is read and kept, the file as it was is copied to `library.unreadable.json`, the error log
+  says what was left out, and an alert tells the person when playlists or videos were. Only a
+  file with no list of playlists at all is set aside as before.
 
 ### Playback controls
 - Transport bar with Previous, back 10 s, Play/Pause, forward 10 s, Next, Stop, audio-track
   menu, subtitle menu, audio adjustments popover, and a volume slider that controls the device.
+  Since 4 December 2026 the popover's audio delay follows ⌥⌘] and ⌥⌘[ in the Playback menu
+  (the next − or + undid them), and its − and + buttons have VoiceOver names, "Earlier by
+  0.05 seconds" and "Later by 0.05 seconds".
 - A timeline with hover and drag **preview frames** (taken from the file with FFmpeg, so they
   work for MKV and AVI) and a lighter band showing how far the converter has got; seeking
   inside the band is instant, outside it restarts conversion at that point.
@@ -577,6 +684,11 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   rather than going on as sound alone. A video still loading when its window is closed comes
   up paused, and its window stays closed (until 1.1.5 build 15 it played and the window came
   back). Play opens the window again.
+- **A paused video stays paused when it is loaded again** (since 4 December 2026): after a
+  change of subtitle or audio track, a change of setting, a subtitle installed by itself, or
+  a seek that needs a new stream. A video window the person closed, the one shown while
+  casting included, stays closed. Before, each of these played the video again and reopened
+  its window. A change of screen keeps a paused video paused too, and shows its window.
 
 ### Menus and shortcuts
 - **Driftcast:** About Driftcast (the full description, requirements, license and website),
@@ -584,18 +696,22 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   a gear button in the main window's toolbar, between the cast button and Details; the user's
   request and choice of place, 2026-12-01)
 - **File:** Open… (⌘O) and Add Videos… (⇧⌘O) (new in 1.1.2; before, Add Videos… was ⌘O and
-  there was no Open…), New Playlist (⇧⌘N), Details (⌘I; since 1.1.3 a window of its own,
-  disabled with no video selected or playing), Show in Finder (⇧⌘R), Export Watched Videos…
+  there was no Open…), New Playlist (⇧⌘N; since 4 December 2026 it opens the new playlist's
+  name in the sidebar for typing, as + New Playlist does), Details (⌘I; since 1.1.3 a window of its own,
+  disabled with no video selected or playing), Show in Finder (⇧⌘R; since 4 December 2026 the
+  selected video, else the playing one; before, only the playing one), Export Watched Videos…
   (new in 1.1.1).
 - **View:** Show Details (⌥⌘I), plus the standard sidebar and toolbar items.
 - **Playback:** Play/Pause (⌘P), Stop (⌘.), Skip Forward/Back 10 Seconds (⌥→ / ⌥←), Skip
-  Forward/Back 1 Minute (⌥⇧→ / ⌥⇧←), Next/Previous Video (⇧⌘→ / ⇧⌘←), Volume Up/Down (⌘↑ / ⌘↓),
+  Forward/Back 1 Minute (⌥⇧→ / ⌥⇧←), Next/Previous Video (⇧⌘→ / ⇧⌘←), Repeat Playlist (a
+  checkmark item, since 4 December 2026), Volume Up/Down (⌘↑ / ⌘↓),
   Mute (since 1.1.3; it follows a TV muted with its own remote), Audio Track submenu, Volume Booster, Downmix to Stereo, Convert This Video (since 1.1.6 build 20), Audio Delay (⌥⌘] later, ⌥⌘[
   earlier, Reset).
 - **Output:** This Mac, Apple TV or AirPlay TV…, every Chromecast found (speakers in a
   submenu), Disconnect from Chromecast, Search for Devices Again.
 - **Subtitles:** Off, every subtitle track and file, Add Subtitle File…, Find Subtitles
-  Online…, Install Automatically (a checkmark item, since 1.1.6), Larger Subtitles (⌥⌘=), Smaller Subtitles (⌥⌘−), the Subtitle Size slider (these
+  Online…, Install Automatically (a checkmark item, since 1.1.6; grayed out since 4 December
+  2026 while "I don't care about subtitles" is on or there is no OpenSubtitles access), Larger Subtitles (⌥⌘=), Smaller Subtitles (⌥⌘−), the Subtitle Size slider (these
   three are hidden while AirPlaying), Subtitle Settings…
 - **Help:** Driftcast Help, Report a Problem…, Driftcast on GitHub,
   Driftcast Website, Show Error Log (new in 1.1.1).
@@ -603,7 +719,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   Subtitle File…, Find Subtitles Online…, Convert This Video (one video clicked; since 1.1.6
   build 20), Details (the Details window), Rename (with one
   video clicked; new in 1.1.3), Show in Finder, Mark as Watched / Unwatched, Move to Playlist
-  (any playlist or a new one), Select All, Sort (new in 1.1.3), Add Videos…, Remove from
+  (any playlist or a new one; since 4 December 2026 New Playlist there names it after the
+  videos, as a drop below the playlists does, or uses the playlist of that name already
+  there, and opens a new one's name for typing), Select All, Sort (new in 1.1.3), Add Videos…, Remove from
   Playlist,
   Delete File… (asks "Do you really want to delete this file?", then moves the file to the
   Trash, stops it if it is playing, and takes it out of every playlist; the only command in
@@ -615,7 +733,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   list's, not the name's, so it opens anywhere on the row; and a right-click in the empty
   space under the playlists offers New Playlist. Delete Playlist takes the playlist out of
   the sidebar at once, without asking; the videos' files are not touched, and the last
-  playlist can't be deleted.
+  playlist can't be deleted. Since 4 December 2026 New Playlist in the list's own right-click
+  menu opens the new name for typing too, and starting a new playlist while another's name is
+  being typed keeps what was typed.
 - In the list: Space plays or pauses, Return plays the selected video, Delete removes it from
   the playlist (the file stays).
 - **Select All** (new in 1.1.2): ⌘A selects every video in the playlist wherever the keyboard is
@@ -627,9 +747,14 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **General:** videos always resume where you left off (a switch here until 2 December
   2026) and the next one always plays on (a switch until 1.1.3); keep a list of
   the videos you watch, with Show in Finder (new in 1.1.1; since 1.1.2 the button is
-  Export…); look up posters
+  Export…, with Clear… beside it since 4 December 2026); look up posters
   and details online, show poster when a movie starts (the title card, three seconds);
-  check for updates automatically, last check, Check Now. Until 1.1.3 it also chose which
+  check for updates automatically, last check, Check Now. Since 4 December 2026 a cache row
+  under the poster switch says "N MB cached" (or "Nothing cached", or "Measuring…") with a
+  **Clear Cached Details and Pictures** button. It empties `Caches/Driftcast/Metadata`,
+  `Artwork` and `Posters`, keeping `Keyframes` and the text read from picture subtitles;
+  details and pictures are fetched again as videos are shown, and playlists and subtitles
+  aren't touched. Until 1.1.3 it also chose which
   ffmpeg to use (the built-in copy, or a folder of your own); a folder chosen then is still
   used. Since 1.1.3 the Settings panes carry no explanatory paragraphs under the poster
   switch, "I don't care about subtitles" or the picture-subtitle settings.
@@ -642,15 +767,24 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **Subtitles:** turn on closed captions (always, when the audio is in another language, the
   default, or never); caption language (the Mac's language until changed);
   automatically install subtitles (on unless turned off);
-  subtitle size; "I don't care
-  about subtitles".
+  subtitle size; subtitle style on Chromecast (Outline or Dark Box, since 4 December 2026);
+  "I don't care about subtitles".
 - Changing a conversion setting while a video plays re-plans and restarts the stream at the
-  same position a second later.
+  same position a second later; since 4 December 2026 a paused video stays paused.
 
 ### Updates, about, license
 - Checks the project's GitHub releases at launch and every 40 minutes (switchable; every eight
   hours until 1.1.6 build 17) and offers
   a new version in a dialog ("Update version X available"): Update Now (downloads it, checks it is signed by Leech Software, closes and reopens as the new version), Remind Me Later, Skip This Version.
+  Since 4 December 2026 the update must also be notarized by Apple (the ticket stapled to it
+  answers that offline), and when this account can't replace Driftcast where it is (a
+  standard user with it in /Applications, a disk image, a read-only folder) the dialog
+  offers Download Update, which opens the release's disk image, instead of an Update Now that
+  failed. The dialog no longer floats above other apps: an offer from the automatic check
+  (or after Remind Me Later) waits while a video is starting or playing, or while Driftcast
+  isn't in front, and shows when playback stops with Driftcast in front or when Driftcast is
+  next brought forward. Check for Updates shows it at once. One network session serves
+  every check (each check made a new one).
 - About window with the version, "by Leech Software" linking to leechsoftware.com, how it
   works, what it plays, what you need, tips, the freeware statement, copyright, trademarks, and
   buttons for the license and acknowledgements.
@@ -658,7 +792,10 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - Open source under the GNU General Public License v3; FFmpeg (GPL) and macSubtitleOCR (MIT)
   are credited in `NOTICE.md`, which is also inside the app.
 - Universal app (Apple silicon and Intel), Developer ID signed and notarized, macOS 13 Ventura
-  or later. Nothing to install besides the app: FFmpeg is inside it.
+  or later. Nothing to install besides the app: FFmpeg is inside it. If that copy is missing
+  or can't run, a banner says so ("Reinstall Driftcast.") with a **Download Driftcast**
+  button to the latest GitHub release (since 4 December 2026; it was "Settings…", which has
+  had nothing about ffmpeg since 1.1.3).
 
 ### Diagnostics
 - Every request a device makes to the built-in server and every player event is logged to the
@@ -673,7 +810,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   Digital Plus in 6.1 or 7.1; the film plays without it), and a watched list that can't be
   written. New in 1.1.2: playlists that can't be saved, saved playlists found changed by
   something other than this copy, and another copy of Driftcast that was closed, or made way
-  for, at launch. Help > Show Error Log shows the
+  for, at launch. Since 4 December 2026: the video server stopping and being restarted (three
+  times in a row at most), saved playlist entries that couldn't be read, and playlists
+  written by a later version. Help > Show Error Log shows the
   file in the Finder. Past 512 KB the older half is dropped.
 - The details panel's File section shows a file's streams and, for the current output
   device, exactly what would be passed through, converted or drawn in, and why. Since
@@ -732,14 +871,17 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
    else is up).
 
 5. **Subtitles are prepared.** Text subtitles are extracted to WebVTT cues with ffmpeg (external
-   `.vtt` files are read directly; other files are retried as Windows-1252 if they aren't
-   UTF-8). Picture subtitles go through OCR if allowed, with a cached SRT per file and track.
+   files are first decoded as "Any text encoding" above describes, then a `.vtt` is parsed
+   directly and others go through ffmpeg as UTF-8). Picture subtitles go through OCR if allowed, with a cached SRT per file and track.
 
 6. **A session is created** (`StreamSession`) with a random 16-character id. For HLS, a
    **segment grid** is decided before any conversion: a fixed 4-second grid when video is
    converted (ffmpeg is forced to put a keyframe at every multiple of 4 s), or one segment per
    source keyframe when video is copied (keyframe times come from `ffprobe` packet flags and
-   are cached). The complete VOD playlist is therefore known up front.
+   are cached). The complete VOD playlist is therefore known up front. Since 4 December 2026
+   one keyframe scan is shared by every load of the file, so a seek or a change of track
+   during "Indexing keyframes…" no longer starts it over; a scan no load is waiting for is
+   ended 15 seconds later.
 
 7. **The title card** (when on, for this Mac and AirPlay) is drawn by the app at the stream's
    picture size and encoded by a second ffmpeg into a short clip with silent sound while the
@@ -759,6 +901,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 9. **The device fetches** the playlist, init segment and segments from Driftcast's HTTP server.
    A segment that isn't produced yet makes the server wait for the job; a request far from any
    running job starts a new job there (at most two jobs; the least recently used is stopped).
+   A request the device gives up on (it hangs up, as in a fast scrub) starts no job (since 4
+   December 2026; abandoned requests started jobs that put out the one being played, over
+   and over).
    Segments from different jobs are joined onto one timeline by rewriting each fragment's
    decode time (`tfdt`) and blanking `sidx` boxes (`MP4Boxes.rebase`).
 
@@ -771,7 +916,22 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 ## The media server
 
 - An HTTP/1.1 server on Network.framework listening on every interface at port **48100** (or a
-  system-chosen port if that is taken), handling GET, HEAD and OPTIONS with keep-alive.
+  system-chosen port if that is taken), handling GET, HEAD and OPTIONS with keep-alive. Since
+  4 December 2026 the port is no longer opened for sharing: a second copy (a test copy, or
+  another person logged in) that finds 48100 in use takes a free port, and its URLs carry
+  the port it really has, where both could listen on 48100 and get each other's requests.
+- **Limits** (since 4 December 2026; before, the server closed nothing, and an unplugged
+  Chromecast's connections stayed open for good): at most 64 connections, past which the one
+  that has waited longest for a request is closed (or, with all 64 busy, the new one is
+  refused); 15 seconds for a request's headers to arrive; a kept-alive connection closed after
+  60 seconds idle; and a response that makes no progress for 30 minutes closed, long enough
+  that a paused player keeps its connection. A device hanging up cancels the work for its
+  request, such as a segment ffmpeg was making for it.
+- **Restarts itself** (since 4 December 2026): if the listener stops, it is made again after
+  1 second, doubling up to 30, on the port it had, so that URLs already handed out work
+  again. Until it is back, playback fails with "Driftcast's video server isn't running, so
+  there is nothing for the screen to play. Try again in a moment, or quit and reopen
+  Driftcast." rather than handing the device a URL that nothing answers.
 - Paths, all under a random per-session id so nothing else on disk is reachable:
   - `/s/<id>/media.<ext>`: the original file with byte ranges (direct play).
   - `/s/<id>/master.m3u8`: HLS master for AVPlayer and AirPlay, with a WebVTT subtitle
@@ -803,7 +963,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   `id` stable id, `ca` capability flags (1 video out, 4 audio out, 32 speaker group). Devices
   without video output are listed as speakers; the model name is the fallback. The search
   runs from launch; after five seconds with nothing found the menus say so ("None found on
-  this network", "No Chromecasts on this network").
+  this network", "No Chromecasts on this network"). A failed search starts again by itself
+  after 2 seconds, doubling up to 60, forgetting the devices it had (since 4 December 2026).
 - **Connection:** TLS to the device (its certificate is accepted as is; Cast devices use
   Google's own authority), IPv4, 15-second connect timeout, 20 seconds overall for the first
   message; a connection that is "waiting" (for example while macOS asks you to allow local
@@ -821,12 +982,17 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   with title and poster image, `hlsSegmentFormat` and `hlsVideoSegmentFormat` set to `fmp4`
   for HLS, `autoplay`, `currentTime` (the resume point), and, when subtitles are on, one TEXT
   track (`text/vtt`, named and tagged with its language) activated through `activeTrackIds`,
-  with a text style (white, black outline, your text size).
+  with a text style at your text size: white with a black outline, or since 4 December 2026
+  white on a box of 75% black (`#000000BF`), as Settings > Subtitles says. A change of either
+  is sent to the playing TV with `EDIT_TRACKS_INFO`, without reloading.
 - **Status:** media status is polled every second and applied: playing, paused, buffering,
   idle with reason (FINISHED ends the video, ERROR reports the detailed error code), current
   time, device volume.
 - **Volume** is the device's receiver volume; **Disconnect** stops the receiver app on the TV
-  and closes the connection.
+  and closes the connection. Since 4 December 2026 quitting while a connection is being made
+  or remade stops the player on the TV too, where it was left on the receiver screen (or a
+  video being reconnected played on until its stream stalled); quitting waits up to two
+  seconds for that, and not at all when nothing of the kind is under way.
 - **Reconnection:** a dropped connection is retried three times (2, 4 and 6 seconds apart),
   the session rejoined and the video reloaded at its position.
 - **Since 1.1.3** only Driftcast's own media session on the TV is followed, so another
@@ -864,6 +1030,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   (10-second segments with `X-TIMESTAMP-MAP`) that AVPlayer lists as a legible option and
   Driftcast selects. Direct-play MP4 files are served whole.
 - Stalls, item errors and failed-to-play events are logged with the player's error log entries.
+- A video that isn't ready to play within 30 seconds fails with "The video didn't start
+  within 30 seconds." and isn't tried again converted (since 4 December 2026; seeking a
+  player item that wasn't ready could crash Driftcast).
 - If an AirPlay TV is connected and has not fetched anything for 15 seconds after playback
   should have started, a banner explains the likely causes (different network, VPN, firewall)
   with a button to Network settings.
@@ -904,6 +1073,11 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   One reading uses Vision at a time; it reports its progress, stops when the video is
   stopped, and a track that failed is not tried again until the next launch. "Read Subtitles
   Again" in the subtitles menu throws the kept text away and reads the pictures again.
+- Limits on damaged or hostile files (since 4 December 2026): reading a picture track stops,
+  keeping what it has, at 2 GiB of decoded pictures or 50,000 pictures; an MKV's compressed
+  subtitle blocks may unpack to 512 MB in all (and one track's data hold 512 MB). A cue whose
+  time isn't a finite number or is past 10,000,000 seconds (about 115 days) is dropped, in
+  picture subtitles and text ones alike; such a time could crash Driftcast.
 - Languages: three-letter container codes are mapped to two-letter codes and localized names;
   a file suffix is treated as a language only when the system knows a name for it, so
   `Up.srt` isn't "language up".
@@ -912,7 +1086,10 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   and last 64 KiB) finds exact releases; downloads land in Application
   Support/Driftcast/Subtitles as `Title.lang.id.srt` (`Title.lang.forced.id.srt` for one that
   covers only the foreign-language lines) and are attached to the video. A file already
-  downloaded is used again. Portuguese, Chinese and Norwegian are asked for as `pt-br,pt-pt`,
+  downloaded is used again. Since 4 December 2026 the title is cut so the whole name fits the
+  255 bytes a file name may have (a long video name made the save fail after the download
+  had been counted), and Cancel in Find Subtitles Online during a download keeps the file,
+  which was counted, but doesn't attach it. Portuguese, Chinese and Norwegian are asked for as `pt-br,pt-pt`,
   `zh-cn,zh-tw` and `no`. Forced-only results are listed last and marked, and the automatic
   search never picks one.
 
@@ -926,7 +1103,13 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   and forced on quit. Since 1.1.2 they go through one queue, so they land in the order they
   were made and the write at quit waits for one already under way; a write that fails goes to
   the error log. Reading the file at launch writes nothing; until 1.1.3 it scheduled a save
-  of the list just read.
+  of the list just read. Since 4 December 2026 the file carries a `format` number (2; a file
+  without one is 1), and a file written by a later version is copied to `library.newer.json`
+  before this version saves over it. Also since then, at launch the settings kept by path
+  for files in no playlist (the subtitle pick, Convert This Video, the screens a video failed
+  on) are forgotten; watched marks, resume points and typed names are kept, so a video
+  removed and added again comes back as it was. This is skipped when the file could be read
+  only in part or came from a later version.
 - **One copy at a time** (new in 1.1.2): every write replaces the whole file with the list
   the running copy holds, so two copies open together each erased what the other had added.
   That happens without anyone meaning it: macOS opens a double-clicked video with the newest
@@ -965,12 +1148,12 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 | `~/Library/Application Support/Driftcast/library.json` | playlists, positions, watched marks |
 | `~/Library/Application Support/Driftcast/Subtitles/` | subtitles downloaded from OpenSubtitles |
 | `~/Library/Application Support/Driftcast/OCR/` | text read from picture subtitles (SRT) |
-| `~/Library/Caches/Driftcast/Posters/` | poster frames (JPEG, keyed by path and modification date) |
+| `~/Library/Caches/Driftcast/Posters/` | poster frames (JPEG, keyed by path and modification date); emptied by Clear Cached Details and Pictures (since 4 December 2026) |
 | `~/Library/Caches/Driftcast/Keyframes/` | keyframe indexes for copied video |
-| `~/Library/Caches/Driftcast/Metadata/`, `Artwork/` | film and show details and their posters |
+| `~/Library/Caches/Driftcast/Metadata/`, `Artwork/` | film and show details and their posters; emptied by Clear Cached Details and Pictures (since 4 December 2026) |
 | `~/Library/Application Support/Driftcast/title-overrides.json` | titles corrected by hand |
 | `~/Library/Application Support/Driftcast/title-names.json` | names typed in the list with Rename (new in 1.1.3) |
-| `~/Library/Application Support/Driftcast/online-subtitles.json` | what OpenSubtitles had for each video looked up by itself (new in 1.1.4): the best result, kept 30 days when worth offering, else 3; and, per video, the results that were added and then removed, which are not offered again |
+| `~/Library/Application Support/Driftcast/online-subtitles.json` | what OpenSubtitles had for each video looked up by itself (new in 1.1.4): the best result, kept 30 days when worth offering, else 3, with the video file's size and date since 4 December 2026; and, per video, the results that were added and then removed, which are not offered again |
 | `~/Library/Application Support/Driftcast/watched-videos.json` | the list of videos played (since 1.1.2; in 1.1.1 it is `~/Movies/Videos I have watched on Driftcast.txt` and `.json`) |
 | `~/Library/Logs/Driftcast/Errors.log` | the error log (new in 1.1.1) |
 | `$TMPDIR/DriftcastStreams/<pid>/<session>/` | HLS segments while a video plays; removed when it stops and at quit; folders of copies that are no longer running are cleaned at launch |
@@ -1014,7 +1197,7 @@ local-network permission.
   was left alone and the new one quit. It has not been tried by double-clicking a video in
   the Finder with two real copies installed, and a copy older than 1.1.2 opened second is
   not stopped.
-- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 679 in 1.1.4, the new ones on the built-in key's file,
+- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 810 on 4 December 2026, after the fixes from a review of the whole source; 679 in 1.1.4, the new ones on the built-in key's file,
   subtitle closeness and order, the search's notice and the lookup's offers and cache) covers the
   names, the orders, the time left, playlists and their saved files, missing videos, where
   later episodes go, the updater, the subtitle readers and the Chromecast messages. The rest

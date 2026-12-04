@@ -32,6 +32,11 @@ struct PGS {
     /// The largest object accepted whatever the composition says: a 4K picture's worth.
     private static let maximumObjectSide = 4096
 
+    /// The most decoded bytes one composition's objects may take together. A composition names up to
+    /// 255 objects, each up to 16 MB decoded, and every one used to be decoded before any was drawn
+    /// (2026-12-04). Real ones have one or two.
+    private static let maximumCompositionBytes = 4 * maximumObjectSide * maximumObjectSide
+
     /// Where a composition puts one object, and the part of it shown when it is cropped.
     private struct Placement {
         var objectID: Int
@@ -72,8 +77,10 @@ struct PGS {
         var composition: Composition?
         /// The picture on screen, until the next composition ends it.
         var shown: Subtitle?
+        /// Decoded bytes kept so far, against `PictureLimits.trackBytes`.
+        var decodedBytes = 0
 
-        while offset + pgsHeaderLength <= buffer.count {
+        segments: while offset + pgsHeaderLength <= buffer.count {
             if Task.isCancelled {
                 throw CancellationError()
             }
@@ -146,6 +153,17 @@ struct PGS {
                         }
                         continue
                     }
+                    // Objects stay until an epoch starts, so a stream can show one large object again
+                    // and again, each a fresh decode kept as its own picture: stop there, keeping
+                    // what was read, rather than run out of memory (2026-12-04).
+                    let size = subtitle.imageData?.count ?? 0
+                    guard subtitles.count < PictureLimits.trackPictures,
+                          decodedBytes + size <= PictureLimits.trackBytes else {
+                        let kept = subtitles.count
+                        logger.warning("PGS: stopping at \(current.time) after \(kept) pictures, more than any real track holds")
+                        break segments
+                    }
+                    decodedBytes += size
                     subtitles.append(subtitle)
                     shown = subtitle
                 } catch {
@@ -186,10 +204,14 @@ struct PGS {
     /// has arrived.
     private func picture(for composition: Composition, objects: [Int: ODS], palette: PDS) throws -> Subtitle? {
         var pieces: [(x: Int, y: Int, width: Int, height: Int, pixels: Data)] = []
+        var piecesBytes = 0
         for placement in composition.placements {
             guard let object = objects[placement.objectID] else { continue }
             try checkObjectDimensions(of: object)
             let width = object.objectWidth, height = object.objectHeight
+            // The objects drawn so far are kept; the rest of an outsized composition isn't decoded.
+            guard piecesBytes + width * height <= Self.maximumCompositionBytes else { break }
+            piecesBytes += width * height
             var pixels = try object.decodeRLEData()
             guard width > 0, height > 0, pixels.count >= width * height else { continue }
             var piece = (x: placement.x, y: placement.y, width: width, height: height, pixels: pixels)

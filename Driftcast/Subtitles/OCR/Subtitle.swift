@@ -9,6 +9,18 @@
 import CoreGraphics
 import Foundation
 
+/// How much of one track's pictures the readers keep in memory. Each picture is decoded to a byte a
+/// pixel, up to 4096 x 4096 (16 MB), and a damaged or hostile stream can show one large object over
+/// and over, or point every line of an index at one picture, until memory runs out. Past either
+/// limit a reader stops and keeps what it has read (2026-12-04).
+enum PictureLimits {
+    /// Decoded bytes for a track. A three hour DVD film with every picture full frame is about
+    /// 1.3 GB, and a Blu-ray film's pictures, cut to their text, a few hundred MB.
+    static let trackBytes = 2 << 30
+    /// Pictures for a track. A long film has a few thousand.
+    static let trackPictures = 50_000
+}
+
 /// Subtitle instances are no longer shared across OCR tasks; they are only moved
 /// between isolated contexts when collecting final results.
 final class Subtitle: @unchecked Sendable {

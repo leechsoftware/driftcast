@@ -307,7 +307,13 @@ struct Scrubber: View {
 
 struct OptionsPopover: View {
     @EnvironmentObject private var player: PlaybackController
-    @State private var sync: Double = 0
+    /// Where the slider is while it is being dragged; the player is told when it is let go.
+    @State private var dragging: Double?
+
+    /// The audio delay shown: the player's own, which ⌥⌘] and ⌥⌘[ in the Playback menu change
+    /// too. A copy taken when the popover opened missed those, and the next + or − then undid
+    /// them (2026-12-04).
+    private var sync: Double { dragging ?? player.options.avSyncOffset }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -323,12 +329,25 @@ struct OptionsPopover: View {
                     Text(String(format: "%+.2f s", sync)).monospacedDigit().foregroundStyle(.secondary)
                 }
                 HStack {
-                    Button { adjust(-0.05) } label: { Image(systemName: "minus") }
-                    Slider(value: $sync, in: -2...2, step: 0.05) { editing in
-                        if !editing { player.setAVSync(sync) }
+                    // The same steps as the Playback menu's Audio Delay items, and named the same.
+                    Button { player.nudgeAVSync(-0.05) } label: { Image(systemName: "minus") }
+                        .help("Earlier by 0.05 s")
+                        .accessibilityLabel("Earlier by 0.05 seconds")
+                    Slider(value: Binding(get: { sync }, set: { value in
+                        if dragging != nil { dragging = value } else { player.setAVSync(value) }
+                    }), in: -2...2, step: 0.05) { editing in
+                        if editing {
+                            dragging = sync
+                        } else if let value = dragging {
+                            dragging = nil
+                            player.setAVSync(value)
+                        }
                     }
-                    Button { adjust(0.05) } label: { Image(systemName: "plus") }
-                    Button("Reset") { sync = 0; player.setAVSync(0) }
+                    .accessibilityLabel("Audio delay")
+                    Button { player.nudgeAVSync(0.05) } label: { Image(systemName: "plus") }
+                        .help("Later by 0.05 s")
+                        .accessibilityLabel("Later by 0.05 seconds")
+                    Button("Reset") { dragging = nil; player.setAVSync(0) }
                 }
                 Text("Positive values delay the sound, for example to match Bluetooth speakers.")
                     .font(.caption)
@@ -346,11 +365,5 @@ struct OptionsPopover: View {
         }
         .padding(16)
         .frame(width: 380)
-        .onAppear { sync = player.options.avSyncOffset }
-    }
-
-    private func adjust(_ d: Double) {
-        sync = min(2, max(-2, sync + d))
-        player.setAVSync(sync)
     }
 }

@@ -31,7 +31,7 @@ enum SubtitleChoice: Hashable, Identifiable, Sendable {
     var isForced: Bool {
         switch self {
         case .embedded(let s): return s.isForced
-        case .external(let url): return url.lastPathComponent.lowercased().contains("forced")
+        case .external(let url): return Self.isForcedName(url)
         }
     }
 
@@ -89,6 +89,31 @@ enum SubtitleChoice: Hashable, Identifiable, Sendable {
             break
         }
         return flagLanguage
+    }
+
+    /// Whether a subtitle file's name marks it forced: "Movie.en.forced.srt", "Movie.forced.pt-BR.srt",
+    /// "Movie.English (Forced).srt", "Subs/3_English_Forced.srt". Only the parts at the end are read,
+    /// past languages, other flags and numbers, as `languageInName` reads them: "forced" anywhere in
+    /// the name made every subtitle of "Forced Vengeance (1982).mkv" a forced one (2026-12-04).
+    static func isForcedName(_ url: URL) -> Bool {
+        var parts = url.deletingPathExtension().lastPathComponent.split(separator: ".").map(String.init)
+        if !isInSubtitleFolder(url) {
+            parts = Array(parts.dropFirst())
+        }
+        for part in parts.reversed() {
+            if part.allSatisfy(\.isNumber) {
+                if isYear(part) { return false }
+                continue
+            }
+            if Lang.fileNameLanguage(part) != nil { continue }
+            // Its words, numbers and brackets aside: "3_English_Forced" is english, forced.
+            let words = part.lowercased().split(whereSeparator: { !$0.isLetter }).map(String.init)
+            guard !words.isEmpty, words.allSatisfy({ flagWords.contains($0) || Lang.fileNameLanguage($0) != nil }) else {
+                return false
+            }
+            if words.contains("forced") { return true }
+        }
+        return false
     }
 
     private static func isYear(_ digits: String) -> Bool {
@@ -251,22 +276,51 @@ enum SubtitleText {
 
     static func decode(_ data: Data, language: String?) -> String? {
         let bytes = [UInt8](data.prefix(4))
-        func text(_ encoding: String.Encoding, dropping count: Int) -> String? { String(data: data.dropFirst(count), encoding: encoding) }
-        if bytes.starts(with: [0xFF, 0xFE, 0x00, 0x00]) { return text(.utf32LittleEndian, dropping: 4) }
-        if bytes.starts(with: [0x00, 0x00, 0xFE, 0xFF]) { return text(.utf32BigEndian, dropping: 4) }
-        if bytes.starts(with: [0xEF, 0xBB, 0xBF]) { return text(.utf8, dropping: 3) }
-        if bytes.starts(with: [0xFF, 0xFE]) { return text(.utf16LittleEndian, dropping: 2) }
-        if bytes.starts(with: [0xFE, 0xFF]) { return text(.utf16BigEndian, dropping: 2) }
+        // A byte-order mark says the encoding. When the text after it doesn't read cleanly as that
+        // (one bad byte, a last byte cut off), it goes through the same detection as a file with no
+        // mark, which reads around the damage: it used to be rejected whole (2026-12-04).
+        let marks: [([UInt8], String.Encoding)] = [
+            ([0xFF, 0xFE, 0x00, 0x00], .utf32LittleEndian), ([0x00, 0x00, 0xFE, 0xFF], .utf32BigEndian),
+            ([0xEF, 0xBB, 0xBF], .utf8), ([0xFF, 0xFE], .utf16LittleEndian), ([0xFE, 0xFF], .utf16BigEndian),
+        ]
+        guard let (mark, marked) = marks.first(where: { bytes.starts(with: $0.0) }) else {
+            return detect(data, language: language, marked: nil)
+        }
+        let rest = Data(data.dropFirst(mark.count))
+        if let s = String(data: rest, encoding: marked) { return s }
+        return detect(rest, language: language, marked: marked)
+    }
+
+    /// The text of a file whose encoding isn't known for sure. `marked` is the encoding a mark at
+    /// its start named, already tried and failed; a UTF-16 or UTF-32 one is still read as that.
+    private static func detect(_ data: Data, language: String?, marked: String.Encoding?) -> String? {
+        func text(_ encoding: String.Encoding) -> String? { String(data: data, encoding: encoding) }
+        // Read as UTF-32 by its zeroes below, it would come out with a NUL between letters.
+        if marked == .utf32LittleEndian || marked == .utf32BigEndian {
+            return lossyWide(data, unit: 4, bigEndian: marked == .utf32BigEndian)
+        }
 
         // UTF-16 without a mark: every other byte of Latin text is zero. Checked before UTF-8,
         // which would happily accept those zeroes.
         let sample = [UInt8](data.prefix(4096))
         let zeroes = (odd: stride(from: 1, to: sample.count, by: 2).filter { sample[$0] == 0 }.count,
                       even: stride(from: 0, to: sample.count, by: 2).filter { sample[$0] == 0 }.count)
-        if zeroes.odd > sample.count / 4, let s = text(.utf16LittleEndian, dropping: 0) { return s }
-        if zeroes.even > sample.count / 4, let s = text(.utf16BigEndian, dropping: 0) { return s }
+        if zeroes.odd > sample.count / 4, let s = text(.utf16LittleEndian) { return s }
+        if zeroes.even > sample.count / 4, let s = text(.utf16BigEndian) { return s }
+        // UTF-16 by its mark or its zeroes, with a bad unit somewhere: one replacement character,
+        // where a code page would have read the whole file with a NUL between letters.
+        if marked == .utf16LittleEndian || marked == .utf16BigEndian {
+            return lossyWide(data, unit: 2, bigEndian: marked == .utf16BigEndian)
+        }
+        if zeroes.odd > sample.count / 4 || zeroes.even > sample.count / 4 {
+            return lossyWide(data, unit: 2, bigEndian: zeroes.even > zeroes.odd)
+        }
 
-        if let utf8 = String(data: data, encoding: .utf8) { return utf8 }
+        if let utf8 = text(.utf8) { return utf8 }
+        // Nearly all UTF-8, with a stray byte or two (a line pasted in from an older file): read as
+        // UTF-8 with the stray bytes replaced. One bad byte sent the whole file to Windows-1252,
+        // every accented letter coming out as "Ã©" (2026-12-04).
+        if isNearlyUTF8(data) { return String(decoding: data, as: UTF8.self) }
 
         // The file's own language if its name gives one, else the one the person reads.
         let hint = Lang.normalize(language) ?? Lang.normalize(Prefs.string(Prefs.subtitleLanguage))
@@ -283,6 +337,50 @@ enum SubtitleText {
         if found != 0, let converted { return converted as String }
         for page in pages { if let s = String(data: data, encoding: page) { return s } }
         return String(data: data, encoding: .isoLatin1)
+    }
+
+    /// UTF-16 (`unit` 2) or UTF-32 (4) text with each bad unit, and a part unit cut off at the
+    /// end, read as the replacement character.
+    private static func lossyWide(_ data: Data, unit: Int, bigEndian: Bool) -> String {
+        let bytes = [UInt8](data)
+        let values = stride(from: 0, to: bytes.count - (unit - 1), by: unit).map { start -> UInt32 in
+            let part = Array(bytes[start ..< start + unit])
+            return (bigEndian ? part : Array(part.reversed())).reduce(0) { $0 << 8 | UInt32($1) }
+        }
+        if unit == 2 { return String(decoding: values.map { UInt16($0) }, as: UTF16.self) }
+        var scalars = String.UnicodeScalarView()
+        for value in values { scalars.append(Unicode.Scalar(value) ?? "\u{FFFD}") }
+        return String(scalars)
+    }
+
+    /// Whether bytes that aren't valid UTF-8 are nearly so: well-formed multi-byte sequences (accented
+    /// letters, curly quotes) at least ten times as many as the bytes that fit no sequence. A file in
+    /// a legacy code page is the other way round: its accented letters are lone high bytes, and
+    /// what pairs up by chance (in GBK, about one character in seven) is outnumbered.
+    static func isNearlyUTF8(_ data: Data) -> Bool {
+        let bytes = [UInt8](data)
+        var valid = 0, invalid = 0, i = 0
+        while i < bytes.count {
+            let byte = bytes[i]
+            if byte < 0x80 { i += 1; continue }
+            // The sequence's length, and the range its second byte must be in (no overlong forms,
+            // surrogates or values past U+10FFFF).
+            let length: Int, second: ClosedRange<UInt8>
+            switch byte {
+            case 0xC2 ... 0xDF: (length, second) = (2, 0x80 ... 0xBF)
+            case 0xE0: (length, second) = (3, 0xA0 ... 0xBF)
+            case 0xED: (length, second) = (3, 0x80 ... 0x9F)
+            case 0xE1 ... 0xEF: (length, second) = (3, 0x80 ... 0xBF)
+            case 0xF0: (length, second) = (4, 0x90 ... 0xBF)
+            case 0xF1 ... 0xF3: (length, second) = (4, 0x80 ... 0xBF)
+            case 0xF4: (length, second) = (4, 0x80 ... 0x8F)
+            default: invalid += 1; i += 1; continue
+            }
+            let whole = i + length <= bytes.count && second.contains(bytes[i + 1])
+                && bytes[(i + 2) ..< (i + length)].allSatisfy { (0x80 ... 0xBF).contains($0) }
+            if whole { valid += 1; i += length } else { invalid += 1; i += 1 }
+        }
+        return valid > 0 && valid >= invalid * 10
     }
 }
 
@@ -357,17 +455,28 @@ enum WebVTT {
         return cues.sorted { $0.start < $1.start }
     }
 
+    /// The latest time a cue may have, about 115 days. Anything later is damage, and turned into a
+    /// whole number of milliseconds it can overflow `Int` and crash.
+    static let latest: Double = 10_000_000
+
+    /// A cue time in seconds, or nil for one that can't be read. Double() takes "inf", "nan" and
+    /// "1e300", so a cue like `00:00:01.000 --> inf:00.000` was read and crashed the app when it
+    /// was served (2026-12-04); a time that isn't finite, or is past `latest`, drops its cue.
     static func time(_ raw: String) -> Double? {
         let s = raw.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: ",", with: ".")
         let comps = s.split(separator: ":").map(String.init)
         guard (2...3).contains(comps.count), let sec = Double(comps[comps.count - 1]) else { return nil }
         let units = comps.dropLast().compactMap { Double($0) }
         guard units.count == comps.count - 1 else { return nil }
-        return units.count == 2 ? units[0] * 3600 + units[1] * 60 + sec : units[0] * 60 + sec
+        let total = units.count == 2 ? units[0] * 3600 + units[1] * 60 + sec : units[0] * 60 + sec
+        guard total.isFinite, abs(total) <= latest else { return nil }
+        return total
     }
 
     static func stamp(_ t: Double) -> String {
-        let ms = Int((max(0, t) * 1000).rounded())
+        // Held between 0 and `latest`, so a time from anywhere else can't overflow the conversion.
+        let held = t.isFinite ? min(max(0, t), latest) : 0
+        let ms = Int((held * 1000).rounded())
         return String(format: "%02d:%02d:%02d.%03d", ms / 3_600_000, (ms / 60_000) % 60, (ms / 1000) % 60, ms % 1000)
     }
 

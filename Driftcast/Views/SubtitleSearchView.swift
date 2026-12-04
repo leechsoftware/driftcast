@@ -174,9 +174,12 @@ struct SubtitleSearchView: View {
             defer { busy = false }
             do {
                 let client = try OpenSubtitlesClient.fromSettings()
+                // Cancel doesn't stop the download itself (`download` runs on a task of its own): once
+                // OpenSubtitles has counted it, the file is fetched and kept, so choosing it again
+                // won't spend another (2026-12-04).
                 let file = try await client.download(result, for: item.url)
-                // Canceled while it downloaded: the file is kept (choosing it again won't download it
-                // twice) but it isn't attached or turned on, and the video doesn't reload.
+                // Canceled while it downloaded: the file is kept but it isn't attached or turned on,
+                // and the video doesn't reload.
                 guard !Task.isCancelled else { return }
                 player.addSubtitleFile(file, to: item)
                 dismiss()

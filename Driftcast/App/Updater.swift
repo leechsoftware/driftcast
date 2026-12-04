@@ -1,12 +1,14 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// Looks for a newer release on GitHub (`UpdateConfig.repository`) at launch and every 40
 /// minutes while running, and offers it in a dialog with the release's notes and a link to its
-/// page: Update Now (downloads it, checks it is signed by Leech Software, closes Driftcast and
-/// reopens the new copy; see `UpdateInstaller`), Remind Me Later (asked again eight hours on,
-/// or at the next launch) or Skip This Version (never for that version). Automatic checking is
-/// switched in Settings > General.
+/// page: Update Now (downloads it, checks it is signed by Leech Software and notarized, closes
+/// Driftcast and reopens the new copy; see `UpdateInstaller`), or Download Update where this
+/// copy can't replace itself, Remind Me Later (asked again eight hours on, or at the next
+/// launch) or Skip This Version (never for that version). Automatic checking is switched in
+/// Settings > General.
 @MainActor
 final class Updater: ObservableObject {
     static let shared = Updater()
@@ -47,6 +49,11 @@ final class Updater: ObservableObject {
     private var installRun = 0
     /// Check for Updates… chosen while the automatic check was still waiting for GitHub.
     private var manualCheckWaiting = false
+    /// An offer nobody asked for, kept back while a video plays or Driftcast is behind other
+    /// apps (see `present`), with what is watched to know when to show it.
+    private var heldOffer = false
+    private var activeWatcher: NSObjectProtocol?
+    private var playbackWatcher: AnyCancellable?
 
     /// `-ShowAvailableUpdate YES` on the command line shows the dialog for a made-up version
     /// without touching the network, to see how it looks.
@@ -157,17 +164,33 @@ final class Updater: ObservableObject {
     }
 
     /// `showing` is what the dialog opens with; `installable: false` offers only the browser.
-    private func present(activating: Bool, showing state: InstallProgress = .idle, installable: Bool? = nil) {
+    ///
+    /// `activating` is for a dialog the person asked for (Check for Updates, or an update that
+    /// failed at the last launch): it comes up at once with Driftcast in front. One nobody
+    /// asked for (the automatic check, Remind Me Later) waits while a video is playing or
+    /// Driftcast is behind other apps, and comes up when playback stops or the person next
+    /// brings Driftcast to the front (2026-12-04). It used to float above every app, a film
+    /// playing full screen included. `waited` is that held offer being shown.
+    private func present(activating: Bool, showing state: InstallProgress = .idle, installable: Bool? = nil, waited: Bool = false) {
         guard case .available(let release) = status else { return }
         if let window {
             if activating { window.makeKeyAndOrderFront(nil) }
             return
         }
         guard skippedVersion != release.version, remindAfter.map({ Date.now >= $0 }) ?? true else { return }
+        if activating || waited {
+            stopHolding()
+        } else if Self.videoIsPlaying || !NSApp.isActive {
+            hold()
+            return
+        }
 
         install = state
+        // Whether this copy can replace itself is asked now, not only whether there is a zip
+        // (2026-12-04): a standard user can't replace a copy in /Applications, and is offered
+        // the download instead.
         let view = UpdateDialogView(newVersion: release.version, installed: AppVersion.installed,
-                                    canInstall: installable ?? UpdateInstaller.canInstall(release),
+                                    canInstall: installable ?? UpdateInstaller.canInstall(release, replacing: Bundle.main.bundleURL),
                                     notes: release.notes.map(ReleaseNotes.lines) ?? [],
                                     page: release.page) { [weak self] choice in
             guard let self else { return }
@@ -179,7 +202,7 @@ final class Updater: ObservableObject {
                 self.cancelInstall()
                 return
             case .browser:
-                NSWorkspace.shared.open(release.download ?? release.page)
+                NSWorkspace.shared.open(release.browserDownload)
                 // Not asked again this run: the download is on its way.
                 self.remindAfter = .distantFuture
             case .later:
@@ -217,10 +240,58 @@ final class Updater: ObservableObject {
             }
         }
         window.center()
-        window.level = .floating
+        // The normal level (2026-12-04): .floating kept it above every other app's windows.
         self.window = window
         if activating { NSApp.activate(ignoringOtherApps: true) }
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Keeps an offer back until the moment is right (see `present`).
+    private func hold() {
+        heldOffer = true
+        if activeWatcher == nil {
+            activeWatcher = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
+                                                                   object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.showHeldOffer(broughtToFront: true) }
+            }
+        }
+        if playbackWatcher == nil, let player = AppDelegate.player {
+            // Sent as the phase is about to change: looked at again once it has.
+            playbackWatcher = player.$phase.sink { [weak self] phase in
+                guard !Self.isPlaying(phase) else { return }
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.showHeldOffer(broughtToFront: false) }
+                }
+            }
+        }
+    }
+
+    /// Brought to the front, the offer is shown even over a video: the person has turned to
+    /// Driftcast. Playback having stopped, it is shown if Driftcast is in front, else it waits
+    /// for that.
+    private func showHeldOffer(broughtToFront: Bool) {
+        guard heldOffer, broughtToFront || (NSApp.isActive && !Self.videoIsPlaying) else { return }
+        stopHolding()
+        present(activating: false, waited: true)
+    }
+
+    private func stopHolding() {
+        heldOffer = false
+        if let activeWatcher { NotificationCenter.default.removeObserver(activeWatcher) }
+        activeWatcher = nil
+        playbackWatcher = nil
+    }
+
+    private static var videoIsPlaying: Bool {
+        AppDelegate.player.map { isPlaying($0.phase) } ?? false
+    }
+
+    /// Starting, playing or waiting for the stream; not paused, stopped or failed.
+    nonisolated private static func isPlaying(_ phase: PlaybackController.Phase) -> Bool {
+        switch phase {
+        case .preparing, .buffering, .playing: return true
+        case .idle, .paused, .failed: return false
+        }
     }
 
     /// Fetches and checks the new copy, then quits; the script `UpdateInstaller` starts swaps
@@ -252,7 +323,8 @@ final class Updater: ObservableObject {
                 // The script waits for this copy to quit, so nothing can tell yet whether the
                 // swap will work; the next launch looks (`reportEarlierUpdate`).
                 UpdateInstaller.remember(.init(version: UpdateInstaller.version(of: prepared.replacement) ?? release.version,
-                                               app: app.path, page: release.page, download: release.download))
+                                               app: app.path, page: release.page, download: release.download,
+                                               diskImage: release.diskImage))
                 NSApp.terminate(nil)
             } catch is CancellationError {
                 guard let self, self.installRun == run else { return }

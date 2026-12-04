@@ -75,6 +75,35 @@ private func videoWindowTests() {
         check(spot == place(main, size: spot.size) || place(main, size: spot.size).size == spot.size,
               "video window: placing it twice leaves it where the first put it (\(spot))")
     }
+    // (2026-12-04) A window halved for casting (400 wide) is under this Mac's smallest frame:
+    // every side was refused and it went over the main window's corner, room beside it or not.
+    let castingSize = CGSize(width: 400, height: 283)
+    let halved = place(roomy, size: castingSize)
+    check(halved == CGRect(x: 1092, y: 887, width: 400, height: 283) && !halved.intersects(roomy),
+          "video window: one smaller than the minimum (halved for casting) opens beside the main window at its own size (\(halved))")
+    // Room for 348 beside a tall main window: made smaller down to the casting minimum, not
+    // put over the main window.
+    let castingLeast = CGSize(width: VideoWindowGeometry.castingPictureMinimum.width,
+                              height: VideoWindowGeometry.castingPictureMinimum.height + 58)
+    let tall = CGRect(x: 360, y: 100, width: 1840, height: 1300)
+    let squeezed = VideoWindowGeometry.place(size: castingSize, minimum: castingLeast, beside: tall, on: screen)
+    check(squeezed.width == 348 && !squeezed.intersects(tall) && screen.contains(squeezed),
+          "video window: while casting it is made smaller to fit beside the main window, down to the casting minimum (\(squeezed))")
+    check(VideoWindowGeometry.castingPictureMinimum.width <= 400 && VideoWindowGeometry.castingPictureMinimum.height <= 225
+          && VideoWindowGeometry.pictureMinimum == CGSize(width: 480, height: 270),
+          "video window: the window halved for casting (at least 400 by 225) is never under the casting minimum")
+
+    // (2026-12-04) A place chosen by hand is given up when it is off the screens or mostly so.
+    let second = CGRect(x: 2560, y: 0, width: 1920, height: 1080)
+    func off(_ frame: CGRect) -> Bool { VideoWindowGeometry.isMostlyOffScreen(frame, screens: [screen, second]) }
+    check(!off(CGRect(x: 100, y: 100, width: 960, height: 568)) && !off(CGRect(x: 3000, y: 100, width: 960, height: 568)),
+          "video window: a place on either screen is kept")
+    check(!off(CGRect(x: 2100, y: 100, width: 960, height: 568)),
+          "video window: a place across two screens is kept")
+    check(off(CGRect(x: 5000, y: 100, width: 960, height: 568)) && off(CGRect(x: 100, y: 1300, width: 960, height: 568)),
+          "video window: a place off every screen (a display unplugged) is given up")
+    check(off(CGRect(x: -600, y: 100, width: 960, height: 568)) && !off(CGRect(x: -300, y: 100, width: 960, height: 568)),
+          "video window: given up when more than half of it is off the screens, kept when less is")
 
     let none = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
     let pictureLeast = CGSize(width: 480, height: 270)

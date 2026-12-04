@@ -39,6 +39,12 @@ struct AppRelease: Equatable, Sendable {
     /// What the release says is new, as written on GitHub (Markdown). Shown as plain text
     /// through `ReleaseNotes`, never as a web page.
     var notes: String? = nil
+    /// The disk image attached to the release, when there is one besides the zip.
+    var diskImage: URL? = nil
+
+    /// What Download Update and Download in Browser open: the disk image people install from
+    /// by hand, else whatever file there is, else the release's page (2026-12-04).
+    var browserDownload: URL { diskImage ?? download ?? page }
 }
 
 enum AppVersion {
@@ -92,6 +98,14 @@ enum GitHubReleases {
         return URL(string: "https://api.github.com/repos/\(path)/releases/latest")
     }
 
+    /// One session for every check (2026-12-04). Each check made a session of its own and never
+    /// invalidated it, and a session lives until it is: one more every 40 minutes.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForResource = 20
+        return URLSession(configuration: config)
+    }()
+
     static func latest(repository: String) async -> Outcome {
         guard let url = latestURL(repository: repository) else { return .failed }
         var request = URLRequest(url: url)
@@ -99,10 +113,8 @@ enum GitHubReleases {
         request.timeoutInterval = 15
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("Driftcast/\(AppVersion.installed)", forHTTPHeaderField: "User-Agent")
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForResource = 20
         do {
-            let (data, response) = try await URLSession(configuration: config).data(for: request)
+            let (data, response) = try await session.data(for: request)
             return parse(data: data, status: (response as? HTTPURLResponse)?.statusCode ?? 0)
         } catch {
             return .failed
@@ -118,12 +130,13 @@ enum GitHubReleases {
               let tag = decoded.tag_name, !AppVersion.components(tag).isEmpty,
               let page = secureURL(decoded.html_url) else { return .failed }
         let assets = decoded.assets ?? []
-        let file = assets.first { $0.name?.lowercased().hasSuffix(".zip") == true }
-            ?? assets.first { $0.name?.lowercased().hasSuffix(".dmg") == true }
+        let zip = assets.first { $0.name?.lowercased().hasSuffix(".zip") == true }
+        let dmg = assets.first { $0.name?.lowercased().hasSuffix(".dmg") == true }
         let notes = decoded.body?.trimmingCharacters(in: .whitespacesAndNewlines)
         return .release(AppRelease(version: AppVersion.display(tag), page: page,
-                                   download: secureURL(file?.browser_download_url),
-                                   notes: notes?.isEmpty == false ? notes : nil))
+                                   download: secureURL((zip ?? dmg)?.browser_download_url),
+                                   notes: notes?.isEmpty == false ? notes : nil,
+                                   diskImage: secureURL(dmg?.browser_download_url)))
     }
 
     /// Only https links to GitHub are opened on the user's behalf.

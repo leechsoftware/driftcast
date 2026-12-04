@@ -42,6 +42,8 @@ struct DetailsView: View {
     /// again when a subtitle file is attached). Worked out on every redraw, the folder was
     /// listed from the disk each time the panel drew.
     @State private var fileChoices: [SubtitleChoice] = []
+    /// The listing started by a subtitle file attached to the video, which the next one replaces.
+    @State private var relisting: Task<Void, Never>?
 
     private var item: MediaItem? { pinned ?? player.infoItem ?? player.nowPlaying }
 
@@ -174,9 +176,16 @@ struct DetailsView: View {
                 if wanted == details { leads = (wanted, found.link, found.show, found.episode) }
             }
             .onChange(of: onlineDetails) { on in if on { Task { await load(item) } } }
-            // A subtitle file attached to the video (downloaded, or chosen from the disk).
+            // A subtitle file attached to the video (downloaded, or chosen from the disk). Its
+            // folder is listed away from the main thread, as in `loadInfo`.
             .onChange(of: current(item).extraSubtitles) { _ in
-                if let info { fileChoices = SubtitleChoice.available(for: current(item), info: info) }
+                guard let info else { return }
+                let shown = current(item)
+                relisting?.cancel()
+                relisting = Task { @MainActor in
+                    let choices = await Self.subtitleChoices(for: shown, info: info)
+                    if isShowing(shown), self.info == info { fileChoices = choices }
+                }
             }
         } else {
             EmptyStateView(title: "No Video Selected", systemImage: "info.circle",
@@ -538,7 +547,7 @@ struct DetailsView: View {
         // kept what the cache had, so details due again (a director's link added, say) never
         // reached it (the user's report, 2026-11-29: "the director name is not linked").
         if onlineDetails {
-            let found = await MetadataLookup.shared.details(for: item.url, refresh: refresh)
+            let found = await MetadataLookup.shared.details(for: item.url, refresh: refresh, urgent: true)
             guard isShowing(item) else { return }
             if found != details, found != nil || !refresh {
                 details = found
@@ -557,11 +566,21 @@ struct DetailsView: View {
         do {
             let probed = try await MediaProbe.shared.probe(item.url)
             guard isShowing(item) else { return }
+            let choices = await Self.subtitleChoices(for: current(item), info: probed)
+            guard isShowing(item) else { return }
+            // Together, so the captions line never says "No closed captions" in between.
             info = probed
-            fileChoices = SubtitleChoice.available(for: current(item), info: probed)
+            fileChoices = choices
         } catch {
             if isShowing(item) { infoError = error.localizedDescription }
         }
+    }
+
+    /// The captions in the file and beside it, listed away from the main thread: the video's
+    /// folder is read for subtitle files, and on the main thread a disk that had stopped
+    /// answering (a NAS asleep) froze the window each time another video was picked (2026-12-04).
+    private nonisolated static func subtitleChoices(for item: MediaItem, info: MediaInfo) async -> [SubtitleChoice] {
+        await Task.detached(priority: .utility) { SubtitleChoice.available(for: item, info: info) }.value
     }
 
     private func loadImages(_ details: MovieDetails, item: MediaItem) async {
@@ -624,16 +643,38 @@ struct FileInfoSection: View {
     var choices: [SubtitleChoice] = []
     @EnvironmentObject private var player: PlaybackController
     @EnvironmentObject private var library: Library
+    /// What the disk says about the file, asked once per video away from the main thread, the
+    /// way `MediaRow` asks whether its file is there. Asked as the section drew, it was asked
+    /// again on every change to the library (the playing video's place is saved every five
+    /// seconds), and a disk that had stopped answering froze the window (2026-12-04).
+    @State private var disk: DiskFacts?
+
+    private struct DiskFacts {
+        let url: URL
+        let exists: Bool
+        let size: Int?
+        let added: Date?
+    }
+
+    /// The facts for the video shown; none while they are being asked for.
+    private var facts: DiskFacts? { disk?.url == item.url ? disk : nil }
 
     /// "1.42 GB", from the disk.
     private var size: String? {
-        (try? item.url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
-            .map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
+        facts?.size.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) }
     }
 
     /// When the file arrived in its folder: "Nov 18, 2026 at 9:41 PM".
     private var added: String? {
-        Library.dateAdded(item.url)?.formatted(date: .abbreviated, time: .shortened)
+        facts?.added?.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private nonisolated static func readDisk(_ url: URL) async -> DiskFacts {
+        await Task.detached(priority: .utility) {
+            DiskFacts(url: url, exists: FileManager.default.fileExists(atPath: url.path),
+                      size: (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize,
+                      added: Library.dateAdded(url))
+        }.value
     }
 
     /// How far it has been watched, as the list's bar shows it.
@@ -673,11 +714,15 @@ struct FileInfoSection: View {
                 }
             } else if let error {
                 Text(error).font(.callout).foregroundStyle(.secondary)
-            } else if !item.exists {
+            } else if facts?.exists == false {
                 Text("The file couldn't be found. It may have been moved or deleted.").font(.callout).foregroundStyle(.secondary)
             } else {
                 ProgressView().controlSize(.small)
             }
+        }
+        .task(id: item.url) {
+            let read = await Self.readDisk(item.url)
+            if !Task.isCancelled { disk = read }
         }
     }
 
@@ -731,6 +776,7 @@ struct SubtitleSection: View {
     /// by itself (the user's request, 2026-11-21).
     @ObservedObject private var online = OnlineSubtitleLookup.shared
     @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
+    @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
     /// The menu's choice once the user has changed it; until then it mirrors what is on.
     @State private var pick: SubtitleChoice?
     @State private var userPicked = false
@@ -884,7 +930,9 @@ struct SubtitleSection: View {
             Button("Add Subtitle File…") { player.chooseSubtitleFile(for: current) }
             RemoveSubtitleMenu(item: current)
             Divider()
+            // Grayed out where it does nothing, as in the other subtitle menus (2026-12-04).
             Toggle("Install Automatically", isOn: $autoInstall)
+                .disabled(hideNotices || !OpenSubtitlesClient.hasKey)
         } label: {
             Text(shown?.label ?? "Off").lineLimit(1)
         }

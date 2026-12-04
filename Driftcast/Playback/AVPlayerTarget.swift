@@ -91,23 +91,32 @@ final class AVPlayerTarget: PlaybackTarget {
         let item = AVPlayerItem(url: r.url)
         item.textStyleRules = Self.textStyleRules(scale: SubtitleSize.current)
         Self.log.info("load \(r.url.absoluteString, privacy: .public) at \(r.startTime), external \(self.player.isExternalPlaybackActive)")
+        // Each report is passed on only while its item is the one playing (2026-12-04): one sent
+        // just before the item was replaced arrives after, and was taken as news of the next load.
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             Self.log.info("item status \(item.status.rawValue) \(String(describing: item.error), privacy: .public)")
             guard item.status == .failed else { return }
             let message = Self.describe(item)
             let cantPlay = Self.isMediaFailure(item.error)
-            DispatchQueue.main.async { self?.onStatus?(TargetStatus(state: .idle, error: message, cantPlay: cantPlay)) }
+            DispatchQueue.main.async {
+                guard let self, self.player.currentItem === item else { return }
+                self.onStatus?(TargetStatus(state: .idle, error: message, cantPlay: cantPlay))
+            }
         }
-        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.onStatus?(TargetStatus(state: .idle, finished: true)) }
+        endObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self, weak item] _ in
+            MainActor.assumeIsolated {
+                guard let self, let item, self.player.currentItem === item else { return }
+                self.onStatus?(TargetStatus(state: .idle, finished: true))
+            }
         }
         // A video that stops part-way (the stream ended, the file's disk went away) was only
         // written to the system log: the picture froze and the bar went on saying "Playing".
-        failObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self] note in
+        failObserver = NotificationCenter.default.addObserver(forName: AVPlayerItem.failedToPlayToEndTimeNotification, object: item, queue: .main) { [weak self, weak item] note in
             let error = note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? NSError
             MainActor.assumeIsolated {
-                self?.onStatus?(TargetStatus(state: .idle, error: error?.localizedDescription ?? "The video stopped before its end.",
-                                             cantPlay: Self.isMediaFailure(error)))
+                guard let self, let item, self.player.currentItem === item else { return }
+                self.onStatus?(TargetStatus(state: .idle, error: error?.localizedDescription ?? "The video stopped before its end.",
+                                            cantPlay: Self.isMediaFailure(error)))
             }
         }
         player.replaceCurrentItem(with: item)
@@ -125,9 +134,18 @@ final class AVPlayerTarget: PlaybackTarget {
             if Self.isMediaFailure(item.error) { throw CantPlayError(message: Self.describe(item)) }
             throw NSError(domain: "Driftcast", code: 1, userInfo: [NSLocalizedDescriptionKey: Self.describe(item)])
         }
+        // Still not ready after 30 seconds: an ordinary failure, not one converting would fix, so
+        // it isn't tried again converted. Seeking an item that isn't ready raises an exception,
+        // which would end Driftcast (2026-12-04).
+        guard item.status == .readyToPlay else {
+            stop()
+            throw NSError(domain: "Driftcast", code: 2, userInfo: [NSLocalizedDescriptionKey: "The video didn't start within 30 seconds."])
+        }
 
         if r.startTime > 0.5 {
-            await player.seek(to: CMTime(seconds: r.startTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .positiveInfinity)
+            // At the place asked for or just before it, never after (2026-12-04): landing on the
+            // next keyframe instead skipped part of the film where it was resumed.
+            await player.seek(to: CMTime(seconds: r.startTime, preferredTimescale: 600), toleranceBefore: .positiveInfinity, toleranceAfter: .zero)
         }
         if r.subtitleURL != nil, let group = try? await item.asset.loadMediaSelectionGroup(for: .legible) {
             let option = group.options.first { !$0.hasMediaCharacteristic(.containsOnlyForcedSubtitles) } ?? group.options.first

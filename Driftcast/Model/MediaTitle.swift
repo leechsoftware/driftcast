@@ -19,8 +19,18 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
     /// "wikipedia:Heat (1995 film)" or "imdb:tt0113277": looked up by that and nothing else.
     /// (The list was in the app for one evening, 2026-11-29; picks saved then still count.)
     var pick: String?
+    /// The last of two or more episodes in one file ("Friends.S02E12E13", "S02E12-E13"): 13.
+    /// Shown with the first ("S2 E12–13"); the lookup asks for the first (2026-12-04).
+    var lastEpisode: Int?
 
     var isEpisode: Bool { episode != nil }
+
+    /// "12–13" for a file of two episodes, "12" for one.
+    private var episodeNumbers: String? {
+        guard let episode else { return nil }
+        if let lastEpisode, lastEpisode > episode { return "\(episode)\u{2013}\(lastEpisode)" }
+        return "\(episode)"
+    }
 
     /// The film or show as it is shown: "Doctor Who 2005", where the lookup asks for "Doctor Who".
     var shownTitle: String { writtenTitle ?? title }
@@ -35,17 +45,18 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
         return MediaTitle(title: writtenTitle, season: season, episode: episode)
     }
 
-    /// "Season 1, Episode 11" / "Episode 11".
+    /// "Season 1, Episode 11" / "Episode 11" / "Season 2, Episodes 12–13".
     var episodeLabel: String? {
-        guard let episode else { return nil }
-        if let season { return "Season \(season), Episode \(episode)" }
-        return "Episode \(episode)"
+        guard let numbers = episodeNumbers else { return nil }
+        let word = numbers.contains("\u{2013}") ? "Episodes" : "Episode"
+        if let season { return "Season \(season), \(word) \(numbers)" }
+        return "\(word) \(numbers)"
     }
 
-    /// "S4 E7" / "E12": the episode's number for a title line.
+    /// "S4 E7" / "E12" / "S2 E12–13": the episode's number for a title line.
     var episodeTag: String? {
-        guard let episode else { return nil }
-        return season.map { "S\($0) E\(episode)" } ?? "E\(episode)"
+        guard let numbers = episodeNumbers else { return nil }
+        return season.map { "S\($0) E\(numbers)" } ?? "E\(numbers)"
     }
 
     /// What follows the name on a title line, kept whole when the name is shortened: the
@@ -67,18 +78,49 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
         return (lookedUp ? title : displayName, nil)
     }
 
-    private static let episodeMarkers: [NSRegularExpression] = [
-        #"\bS(\d{1,2})\s*[-x]?\s*E(\d{1,3})\b"#,
-        #"\b(\d{1,2})x(\d{2,3})\b"#,
-        #"\bSeason\s*(\d{1,2})\b.*?\b(?:Episode|Ep|E)\s*(\d{1,3})\b"#,
-        #"\b(?:Episode|Ep)\s*#?(\d{1,4})\b"#,
+    /// One way release names write an episode's number, and which of its groups hold the season,
+    /// the episode and a last episode (0 for none).
+    private struct Marker {
+        let pattern: NSRegularExpression
+        let season: Int
+        let episode: Int
+        var last: [Int] = []
+        var hasSeason: Bool { season != 0 }
+
+        init(_ pattern: String, season: Int = 0, episode: Int, last: [Int] = []) {
+            self.pattern = try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+            self.season = season
+            self.episode = episode
+            self.last = last
+        }
+    }
+
+    /// Tried in this order; the first that is in the name wins.
+    private static let episodeMarkers: [Marker] = [
+        // Two episodes in one file, "S02E12E13" or "S02E12-E13" or "S02E12-13" (2026-12-04): the
+        // word boundary after the first number failed against the second "E", and the file was
+        // taken for a film.
+        Marker(#"\bS(\d{1,2})\s*[-x]?\s*E(\d{1,3})(?:(?:-?E\d{1,3})*-?E(\d{1,3})|-(\d{1,3}))?\b"#, season: 1, episode: 2, last: [3, 4]),
+        Marker(#"\b(\d{1,2})x(\d{2,3})\b"#, season: 1, episode: 2),
+        Marker(#"\bSeason\s*(\d{1,2})\b.*?\b(?:Episode|Ep|E)\s*(\d{1,3})\b"#, season: 1, episode: 2),
+        Marker(#"\b(?:Episode|Ep)\s*#?(\d{1,4})\b"#, episode: 1),
         // "Show E03", and the "Show - 03" of fan releases, which `SeriesName` already groups.
         // Two or three digits, so "Concert - 2019" and "Rocky - 2" are left alone, and only at
         // the end of the name or before a bracket, a version or a picture size, so "Party - 12
         // 05 2023" (a date) is too.
-        #"\bE(\d{2,3})\b"#,
-        #"\s[-–]\s*(\d{2,3})(?=$|\s*[\[\(]|v\d|\s+[-–]\s|\s+\d{3,4}[pi]\b)"#,
-    ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+        Marker(#"\bE(\d{2,3})\b"#, episode: 1),
+        Marker(#"\s[-–]\s*(\d{2,3})(?=$|\s*[\[\(]|v\d|\s+[-–]\s|\s+\d{3,4}[pi]\b)"#, episode: 1),
+        // "[VCB-Studio] Show [01][Ma10p_1080p][x265_flac]": a number of one to three digits in
+        // square brackets after the title, with nothing else saying which episode it is, the
+        // way fan releases write it (2026-12-04). Last, so any other marker comes first. Its
+        // season is left unsaid, as with "Show - 03", and is looked up as season 1. A year
+        // ("[2019]") has four digits and stays one.
+        Marker(#"\s*\[(\d{1,3})(?:v\d{1,2})?\](?=\s*$|\s*[\[\(])"#, episode: 1),
+    ]
+
+    /// The markers a name can start with, its show's name left to the folder it is in
+    /// (`fullName(of:)`): all but the fan releases' two, which follow a title.
+    private static var leadingMarkers: ArraySlice<Marker> { episodeMarkers.prefix(5) }
 
     private static let yearPattern = try! NSRegularExpression(pattern: #"\b(19[2-9]\d|20\d\d)\b"#)
 
@@ -103,15 +145,92 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
         return found
     }
 
-    /// Names that cameras, phones, drones and the screen recorder give their files: IMG_1234,
-    /// IMG_E1234, DSC_0042, DSCF0042, MVI_0001, DJI_0001, PXL_20240102_103015123,
-    /// VID_20240102_103015, GOPR0001, GH010001, "Screen Recording 2024-01-02 at 10.30.15".
+    /// What the file at `url` is: `parse(fileName:)` of its name, with its show's name taken
+    /// from its folder when the name starts with the episode's number (`fullName(of:)`).
+    static func parse(url: URL) -> MediaTitle {
+        parse(fileName: fullName(of: url))
+    }
+
+    /// The file's name without its extension, with its show's name put in front when the name
+    /// starts with the episode's number: "Breaking Bad/Season 1/S01E01 - Pilot.mkv" is "Breaking
+    /// Bad S01E01 - Pilot", and "Breaking Bad/Season 2/E05.mkv" "Breaking Bad Season 2 E05".
+    /// Read alone, such a name was a film called "S01E01 - Pilot", looked up online as one, and
+    /// its season had no playlist (2026-12-04). The show is the folder the file is in, or the
+    /// one above it when that is a season's ("Season 1", "Series 2", "S01", "Specials"). With
+    /// no such folder (the file is in Downloads, or at the top of a disk), the name as it is.
+    static func fullName(of url: URL) -> String {
+        let name = url.deletingPathExtension().lastPathComponent
+        guard let marker = leadingMarker(name), let (show, folderSeason) = folderShow(of: url) else { return name }
+        let season = marker.hasSeason ? "" : folderSeason.map { "Season \($0) " } ?? ""
+        let whole = "\(show) \(season)\(name)"
+        // "Star Wars/Episode 4 A New Hope 1977.mkv" is still a film, and keeps its own name.
+        return parse(fileName: whole).isEpisode ? whole : name
+    }
+
+    /// Whether a file name starts with an episode's number ("S01E01 - Pilot", "1x01", "E05"):
+    /// a name with no show's name in it. Read as if one came first, so that "Episode 4 A New
+    /// Hope 1977" is still a film.
+    static func startsWithEpisode(fileName: String) -> Bool {
+        leadingMarker(fileName) != nil && parse(fileName: "Title " + fileName).isEpisode
+    }
+
+    private static func leadingMarker(_ name: String) -> Marker? {
+        let s = SeriesName.normalize(wordsFromSlug(withoutTrailingTags(name)))
+        let whole = NSRange(s.startIndex..., in: s)
+        return leadingMarkers.first { $0.pattern.firstMatch(in: s, range: whole)?.range.location == 0 }
+    }
+
+    private static let seasonFolder = try! NSRegularExpression(
+        pattern: #"^(?:season|series|s)[\s._-]*(\d{1,3})(?:\s*[\(\[].*)?$|^specials?$"#, options: [.caseInsensitive])
+
+    /// Folders that hold videos of every kind, named after nothing in them.
+    private static let generalFolders: Set<String> = [
+        "downloads", "desktop", "documents", "movies", "films", "videos", "video", "tv", "tv shows", "shows",
+        "series", "media", "anime",
+    ]
+
+    /// The show a file belongs to by its folders, and the season when a folder says it.
+    private static func folderShow(of url: URL) -> (show: String, season: Int?)? {
+        var folder = url.deletingLastPathComponent()
+        var season: Int?
+        let parent = folder.lastPathComponent.trimmingCharacters(in: .whitespaces)
+        if let m = seasonFolder.firstMatch(in: parent, range: NSRange(parent.startIndex..., in: parent)) {
+            season = Range(m.range(at: 1), in: parent).flatMap { Int(parent[$0]) }
+            folder = folder.deletingLastPathComponent()
+        }
+        // Not "/", a disk, a home folder, or a folder for videos of every kind.
+        let parts = folder.standardizedFileURL.pathComponents
+        guard parts.count > 3 || (parts.count == 3 && !["Volumes", "Users"].contains(parts[1])),
+              !generalFolders.contains(folder.lastPathComponent.lowercased()) else { return nil }
+        // A season's release names its folder too: "Breaking.Bad.S01.1080p.BluRay.x264-GRP".
+        var name = SeriesName.normalize(folder.lastPathComponent)
+        if let m = seasonInName.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+           let cut = Range(m.range, in: name) {
+            if season == nil { season = Range(m.range(at: 1), in: name).flatMap { Int(name[$0]) } }
+            name.removeSubrange(cut)
+        }
+        guard let show = tidy(cutAtReleaseTag(name)), show.contains(where: \.isLetter) else { return nil }
+        return (show, season)
+    }
+
+    /// " S01 1080p BluRay", " Season 2", " Series 1 Complete": a season and what follows it in
+    /// a folder's name.
+    private static let seasonInName = try! NSRegularExpression(
+        pattern: #"\s*\b(?:S|Season\s*|Series\s*)(\d{1,2})(?:E\d{1,3})?\b.*$"#, options: [.caseInsensitive])
+
+    /// Names that cameras, phones, drones, the screen recorder and messaging apps give their
+    /// files: IMG_1234, IMG_E1234, DSC_0042, DSCF0042, MVI_0001, DJI_0001,
+    /// PXL_20240102_103015123, VID_20240102_103015, GOPR0001, GH010001, "Screen Recording
+    /// 2024-01-02 at 10.30.15". Since 2026-12-04 also an iPhone's screen recordings
+    /// (RPReplay_Final1700000000), WhatsApp's ("WhatsApp Video 2024-01-02 at 10.30.15"),
+    /// Samsung's camera (20240102_103015), Zoom's (GMT20240102-103015_Recording) and
+    /// Telegram's (video_2024-01-02_10-30-15), whose dates were sent to Wikipedia and TVmaze.
     private static let deviceName = try! NSRegularExpression(
-        pattern: #"^(?:(?:IMG|VID|MVI|MOV|DSC[FN]?|DJI|PXL|GOPR|G[HX]\d\d)[_-]?[A-Z]?\d{3,}|(?:Simulator )?Screen Recording\b)"#,
+        pattern: #"^(?:(?:IMG|VID|MVI|MOV|DSC[FN]?|DJI|PXL|GOPR|G[HX]\d\d)[_-]?[A-Z]?\d{3,}|(?:Simulator )?Screen Recording\b|RPReplay(?:[_ -]|$)|WhatsApp[ _]Video\b|\d{8}[_-]\d{6}|GMT\d{8}-\d{6}|video_\d{4}-\d\d-\d\d)"#,
         options: [.caseInsensitive])
 
-    /// Whether a file name is one a camera, a phone or the screen recorder made up, rather
-    /// than the name of a film or a show.
+    /// Whether a file name is one a camera, a phone, the screen recorder or a messaging app
+    /// made up, rather than the name of a film or a show.
     static func isDeviceRecording(fileName: String) -> Bool {
         deviceName.firstMatch(in: fileName, range: NSRange(fileName.startIndex..., in: fileName)) != nil
     }
@@ -128,19 +247,22 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
         let whole = NSRange(s.startIndex..., in: s)
 
         for marker in episodeMarkers {
-            guard let m = marker.firstMatch(in: s, range: whole), m.range.location > 0,
+            // A name that starts with its episode's number has no show's name in it; that is
+            // the folder's (`fullName(of:)`).
+            guard let m = marker.pattern.firstMatch(in: s, range: whole), m.range.location > 0,
                   let range = Range(m.range, in: s) else { continue }
             // "Star Wars Episode 4 A New Hope 1977" is a film: "Episode 4" with no season, then
             // more of the name, then the year it came out.
-            if m.numberOfRanges == 2, let (_, year) = filmYear(in: s), year.lowerBound >= range.upperBound,
+            if !marker.hasSeason, let (_, year) = filmYear(in: s), year.lowerBound >= range.upperBound,
                let next = s[range.upperBound..<year.lowerBound].split(separator: " ").first,
                next.contains(where: \.isLetter), !isReleaseTag(next) { continue }
-            func number(_ i: Int) -> Int? { Range(m.range(at: i), in: s).flatMap { Int(s[$0]) } }
-            let season = m.numberOfRanges == 3 ? number(1) : nil
-            let episode = m.numberOfRanges == 3 ? number(2) : number(1)
+            func number(_ i: Int) -> Int? { i == 0 ? nil : Range(m.range(at: i), in: s).flatMap { Int(s[$0]) } }
+            let season = number(marker.season)
+            let episode = number(marker.episode)
             let head = String(s[..<range.lowerBound])
             let title = tidy(cutAtReleaseTag(head)) ?? tidy(head) ?? head
             var found = MediaTitle(title: title, year: nil, season: season, episode: episode)
+            if let last = marker.last.lazy.compactMap(number).first, let episode, last > episode { found.lastEpisode = last }
             found.separateQualifiers()
             return found
         }
@@ -250,12 +372,15 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
 
     /// Square-bracketed tags at the end of a name say nothing about the video: a download's
     /// video id ("[dQw4w9WgXcQ]"), a release site ("[YTS.MX]"), a quality ("[1080p]"). A year
-    /// ("Heat [1995]") does, and stays for `filmYear` to read.
+    /// ("Heat [1995]") does, and stays for `filmYear` to read, and so does an episode's number
+    /// ("Show [01]", 2026-12-04), for the last of `episodeMarkers`.
     private static func withoutTrailingTags(_ name: String) -> String {
         var s = name
         while let r = s.range(of: #"\s*\[[^\[\]]*\]\s*$"#, options: .regularExpression) {
-            let inside = SeriesName.normalize(String(s[r]).trimmingCharacters(in: CharacterSet(charactersIn: " []")))
-            let marksEpisode = episodeMarkers.contains { $0.firstMatch(in: inside, range: NSRange(inside.startIndex..., in: inside)) != nil }
+            let bare = String(s[r]).trimmingCharacters(in: CharacterSet(charactersIn: " []"))
+            let inside = SeriesName.normalize(bare)
+            let marksEpisode = episodeMarkers.contains { $0.pattern.firstMatch(in: inside, range: NSRange(inside.startIndex..., in: inside)) != nil }
+                || bare.range(of: #"^\d{1,3}(?:v\d{1,2})?$"#, options: [.regularExpression, .caseInsensitive]) != nil
             let whole = NSRange(inside.startIndex..., in: inside)
             let isYear = yearPattern.firstMatch(in: inside, range: whole)?.range == whole
             guard s[..<r.lowerBound].contains(where: \.isLetter), !marksEpisode, !isYear else { break }

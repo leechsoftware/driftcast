@@ -22,6 +22,10 @@ private struct GeneralSettings: View {
     @AppStorage(Prefs.titleCard) private var titleCard = true
     @AppStorage(Prefs.watchedList) private var watchedList = true
     @ObservedObject private var updater = Updater.shared
+    /// What the cache of details and pictures holds, in bytes; nil until measured.
+    @State private var cacheSize: Int64?
+    @State private var clearingCache = false
+    @State private var confirmingClearWatched = false
 
     var body: some View {
         Form {
@@ -32,6 +36,15 @@ private struct GeneralSettings: View {
                 // The optional key field for a ratings service and its link were taken out at
                 // the user's word, 2026-12-02; the paragraph that stood under this, 2026-11-20.
                 Toggle("Show poster when a movie starts", isOn: $titleCard)
+                // The details, posters and frames kept on this Mac, and a way to start them
+                // again (2026-12-04): looked up afresh as each video is shown. What is cleared
+                // is `MetadataLookup.clearableFolders`.
+                LabeledContent {
+                    Button("Clear Cached Details and Pictures") { clearCache() }
+                        .disabled(clearingCache || cacheSize == 0)
+                } label: {
+                    Text(cacheWords)
+                }
             } header: {
                 Text("Film and show details")
             }
@@ -43,7 +56,11 @@ private struct GeneralSettings: View {
             // Above Updates since 1.1.3 (the user's call, 2026-11-20).
             Section {
                 Toggle("Keep a list of the videos you watch", isOn: $watchedList)
-                Button("Export…") { WatchedList.exportCSV() }
+                // Clear… beside Export… (2026-12-04), after asking, as Delete File does.
+                HStack {
+                    Button("Export…") { WatchedList.exportCSV() }
+                    Button("Clear…") { confirmingClearWatched = true }
+                }
                 // The paragraph under these (where the list is kept, what Export saves) was
                 // taken out at the user's word, 2026-12-02.
             }
@@ -61,14 +78,41 @@ private struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+        .task { await measureCache() }
+        .alert("Do you really want to clear the list of videos you watched?", isPresented: $confirmingClearWatched) {
+            Button("Clear List", role: .destructive) { WatchedList.clear() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Every video is taken off the list. This can't be undone.")
+        }
         // The ffmpeg section (which copy is in use, Choose Folder…) and the paragraph under the
         // poster checkbox were taken out at the user's word, 2026-11-20. A folder chosen
         // before is still honored by `FFmpeg.tool`; only the way to pick one here is gone.
-        // Measured off screen: 385 points of content with Updates (375 before the room above
-        // the watched list, 2026-12-02; 441 before the resume switch was taken out; 493 before
-        // the watched list's paragraph; 571 before the key field and its link), so the same
-        // room below it as the other panes (56 points).
-        .frame(height: Updater.isAvailable ? 441 : 331)
+        // Measured off screen: 426 points of content with Updates (2026-12-04, with the cache
+        // row and Clear… under the watched list; 385 before them, 375 before the room above the
+        // watched list, 441 before the resume switch was taken out; 493 before the watched
+        // list's paragraph; 571 before the key field and its link), so the same room below it
+        // as the other panes (56 points). The Updates section is 110 of it.
+        .frame(height: Updater.isAvailable ? 482 : 372)
+    }
+
+    private var cacheWords: String {
+        guard let cacheSize else { return "Measuring\u{2026}" }
+        if cacheSize == 0 { return "Nothing cached" }
+        return ByteCountFormatter.string(fromByteCount: cacheSize, countStyle: .file) + " cached"
+    }
+
+    private func measureCache() async {
+        cacheSize = await Task.detached(priority: .utility) { MetadataLookup.cacheSize() }.value
+    }
+
+    private func clearCache() {
+        clearingCache = true
+        Task {
+            await MetadataLookup.shared.clearCache()
+            await measureCache()
+            clearingCache = false
+        }
     }
 
     private var updateWords: String {
@@ -170,6 +214,7 @@ private struct SubtitleSettings: View {
     @AppStorage(Prefs.autoInstallSubtitles) private var autoInstall = true
     @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
     @AppStorage(Prefs.subtitleScale) private var scale = 1.0
+    @AppStorage(Prefs.castSubtitleStyle) private var castStyle = CastSubtitleStyle.outline.rawValue
 
     var body: some View {
         Form {
@@ -221,11 +266,18 @@ private struct SubtitleSettings: View {
                 .dimmedWhenDisabled()
                 // The paragraph that stood under this and the OCR switch (what the conversion
                 // costs, where the size applies) was taken out at the user's word, 2026-11-20.
+                // Named for Chromecast: an AirPlay TV draws subtitles in its own caption style
+                // (2026-12-04).
+                Picker("Subtitle style on Chromecast", selection: $castStyle) {
+                    Text("Outline").tag(CastSubtitleStyle.outline.rawValue)
+                    Text("Dark Box").tag(CastSubtitleStyle.darkBox.rawValue)
+                }
+                .dimmedWhenDisabled()
             }
             .disabled(hideNotices)
         }
         .formStyle(.grouped)
-        .frame(height: 386)   // 330 points of content, measured off screen (2026-12-02, with the "Turn on closed captions" menu and without the OCR switch); the window sizes to this
+        .frame(height: 425)   // 369 points of content, measured off screen (2026-12-04, with "Subtitle style on Chromecast"; 330 before it); the window sizes to this
     }
 }
 

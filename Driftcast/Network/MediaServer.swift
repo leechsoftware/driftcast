@@ -74,9 +74,20 @@ final class MediaServer: @unchecked Sendable {
         return sessions[id]
     }
 
-    func url(path: String, host: String) async -> URL {
+    /// The server has no port: it couldn't start, or stopped and hasn't come back yet.
+    struct Unavailable: LocalizedError {
+        var errorDescription: String? {
+            "Driftcast's video server isn't running, so there is nothing for the screen to play. Try again in a moment, or quit and reopen Driftcast."
+        }
+    }
+
+    /// The address a device fetches `path` from, on the port actually being listened on.
+    /// Throws rather than hand out port 0 when the server is down (2026-12-04): a Chromecast
+    /// given such a URL waited on nothing, and the failure said nothing of why.
+    func url(path: String, host: String) async throws -> URL {
         let port = await http.waitForPort()
-        return URL(string: "http://\(host):\(port)\(path)")!
+        guard port != 0, let url = URL(string: "http://\(host):\(port)\(path)") else { throw Unavailable() }
+        return url
     }
 
     static func contentType(forExtension ext: String) -> String {

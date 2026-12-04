@@ -8,12 +8,17 @@ import Foundation
 /// person asks for it, or, with "Automatically install subtitles" on (Settings > Subtitles, and
 /// Install Automatically in the subtitle menus), for a found subtitle that should be in sync:
 /// one made from this very file or for the same release. That is downloaded and added to the
-/// video by itself, once a run per video (the user's request, 2026-12-01).
+/// video by itself, once a run per video (the user's request, 2026-12-01), and only to the video
+/// playing or opening to play. For one only selected in the list the match is shown, and installed
+/// when it is played: arrowing down a folder spent the day's downloads before the film that was
+/// then played (2026-12-04). Nothing is installed by itself once the day's downloads are known to
+/// be used up.
 ///
 /// What a lookup found is kept on disk (`online-subtitles.json`), so a video already looked up
 /// isn't searched again, even after a restart: a subtitle worth offering for 30 days, nothing or
 /// nothing worth offering for 3 (new subtitles are uploaded all the time). A failed search isn't
-/// kept, so it is tried again.
+/// kept, so it is tried again. A lookup is for the file as it was: one replaced in place (another
+/// size or date) is looked up afresh, or a match made from the old file went onto the new one.
 @MainActor
 final class OnlineSubtitleLookup: ObservableObject {
     static let shared = OnlineSubtitleLookup()
@@ -40,8 +45,42 @@ final class OnlineSubtitleLookup: ObservableObject {
         var best: OpenSubtitlesClient.Result?
         var count: Int
         var checked: Date
+        /// The video file as it was looked up. Nil in lookups kept before 2026-12-04.
+        var file: FileStamp? = nil
     }
     private var saved: [String: Saved] = [:]
+    /// The video file as it was when its lookup in `states` was made, by lookup.
+    private var stamps: [String: FileStamp] = [:]
+
+    /// A file's size and modification date: a file replaced in place under the same name changes
+    /// one or both.
+    struct FileStamp: Codable, Equatable {
+        var size: Int64
+        var modified: Date
+
+        /// The file as it is now on disk (not a URL's cached values), or nil if it can't be read.
+        static func of(_ url: URL) -> FileStamp? {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  let size = (attributes[.size] as? NSNumber)?.int64Value,
+                  let modified = attributes[.modificationDate] as? Date else { return nil }
+            return FileStamp(size: size, modified: modified)
+        }
+
+        /// The same file, its date within a millisecond: a date read back from JSON may differ in its last digit.
+        func same(as other: FileStamp) -> Bool {
+            size == other.size && abs(modified.timeIntervalSince(other.modified)) < 0.001
+        }
+    }
+
+    /// Whether a kept lookup is still for the file as it is now (`file`). One kept before files were
+    /// stamped can't say: its exact match (made from the file's contents) is looked up again, in
+    /// case the file was replaced since; a verdict on the name still holds, the name being the same.
+    /// A file that can't be read now has nothing to compare with.
+    nonisolated static func fits(_ entry: Saved, file: FileStamp?) -> Bool {
+        guard let file else { return true }
+        guard let kept = entry.file else { return entry.best?.hashMatch != true }
+        return kept.same(as: file)
+    }
     /// By video path, the OpenSubtitles results that were added and then taken off again
     /// (out of sync, most likely): never offered or fetched for that video again.
     private var rejected: [String: Set<Int>] = [:]
@@ -114,6 +153,9 @@ final class OnlineSubtitleLookup: ObservableObject {
         }
     }
 
+    /// The player whose video is the one playing, from the last lookup asked with one.
+    private weak var player: PlaybackController?
+
     /// The results taken off this video before, which are passed over for it.
     func rejectedResults(for url: URL) -> Set<Int> { rejected[url.path] ?? [] }
 
@@ -159,9 +201,23 @@ final class OnlineSubtitleLookup: ObservableObject {
     /// (unless the first failed). With `player`, a subtitle found that should be in sync is
     /// installed by itself when Settings say so (`installIfWanted`).
     func look(for item: MediaItem, language: String, player: PlaybackController? = nil) async {
+        if let player { self.player = player }
         let key = Self.key(item.url, language)
-        // Found already (shown elsewhere, or before the setting was turned on): installed now,
-        // if wanted. Otherwise the offer stayed hidden, waiting for an install nobody started.
+        let file = FileStamp.of(item.url)
+        // The file was replaced in place since it was looked up: what was found was for the old one.
+        if let was = stamps[key], let file, !was.same(as: file) {
+            switch states[key] {
+            case .found, .nothing:
+                states[key] = nil
+                stamps[key] = nil
+                remember(key, nil)
+            default:
+                break
+            }
+        }
+        // Found already (shown elsewhere, or before the setting was turned on, or while the video
+        // was only selected): installed now, if wanted. Otherwise the offer stayed hidden, waiting
+        // for an install nobody started.
         if case .found = states[key] {
             if let player { installIfWanted(for: item, language: language, player: player) }
             return
@@ -170,8 +226,9 @@ final class OnlineSubtitleLookup: ObservableObject {
         // A search that failed (no network) is tried again the next time the video is shown.
         guard states[key] == nil || states[key] == .failed, OpenSubtitlesClient.hasKey, !language.isEmpty,
               !Prefs.bool(Prefs.hideSubtitleNotices) else { return }
-        if let entry = saved[key], Self.isFresh(entry) {
+        if let entry = saved[key], Self.isFresh(entry), Self.fits(entry, file: file) {
             states[key] = entry.best.map { State.found($0, count: entry.count) } ?? State.nothing
+            stamps[key] = file
             if let player { installIfWanted(for: item, language: language, player: player) }
             return
         }
@@ -186,7 +243,8 @@ final class OnlineSubtitleLookup: ObservableObject {
             let passedOver = rejectedResults(for: item.url)
             let best = found.first(where: { !$0.foreignPartsOnly && !passedOver.contains($0.fileID) })
             states[key] = best.map { State.found($0, count: found.count) } ?? State.nothing
-            remember(key, Saved(best: best, count: found.count, checked: Date()))
+            stamps[key] = file
+            remember(key, Saved(best: best, count: found.count, checked: Date(), file: file))
             if let player { installIfWanted(for: item, language: language, player: player) }
         } catch {
             states[key] = .failed
@@ -202,12 +260,22 @@ final class OnlineSubtitleLookup: ObservableObject {
 
     /// True while the video's found subtitle is being installed by itself, or is about to be.
     /// It isn't offered then: the match is shown only to people with the setting off (the
-    /// user's request, 2026-12-01).
+    /// user's request, 2026-12-01), and for a video only selected, which isn't installed until it
+    /// is played (2026-12-04).
     func installsByItself(_ url: URL, language: String) -> Bool {
         let key = Self.key(url, language)
         if installing.contains(key) { return true }
         guard case .found(let best, _) = states[key] else { return false }
         return wantsInstall(best, video: url) && !autoTried.contains(key)
+            && Self.mayInstallByItself(url, playing: player?.nowPlaying?.url, downloadsLeft: OpenSubtitlesClient.quota?.remaining)
+    }
+
+    /// Whether a video's match may be downloaded without being asked for: only for the video
+    /// playing (or opening to play), and not once the day's downloads are known to be used up.
+    /// Every video selected in the list used to get its match, spending the day's few downloads
+    /// on videos passed on the way to the one played (2026-12-04).
+    nonisolated static func mayInstallByItself(_ video: URL, playing: URL?, downloadsLeft: Int?) -> Bool {
+        playing == video && (downloadsLeft ?? 1) > 0
     }
 
     private func wantsInstall(_ best: OpenSubtitlesClient.Result, video: URL) -> Bool {
@@ -218,11 +286,15 @@ final class OnlineSubtitleLookup: ObservableObject {
     }
 
     /// Downloads the found subtitle and adds it to the video by itself, when Settings say to
-    /// and it should be in sync. Once a run per video; a failed download leaves the offer.
-    /// Called when a lookup finds one, and when the setting is turned on.
+    /// and it should be in sync, and the video is the one playing. Once a run per video; a failed
+    /// download leaves the offer. Called when a lookup finds one, when the setting is turned on,
+    /// and when a video whose match was found while it was only selected starts to play (the
+    /// player's lookup, `look`, finds it already `.found`).
     func installIfWanted(for item: MediaItem, language: String, player: PlaybackController) {
         let key = Self.key(item.url, language)
-        guard case .found(let best, _) = states[key], wantsInstall(best, video: item.url) else { return }
+        guard case .found(let best, _) = states[key], wantsInstall(best, video: item.url),
+              Self.mayInstallByItself(item.url, playing: player.nowPlaying?.url,
+                                      downloadsLeft: OpenSubtitlesClient.quota?.remaining) else { return }
         if autoTried.contains(key) {
             guard let failed = autoFailedAt[key], Date().timeIntervalSince(failed) > Self.autoRetryAfter else { return }
         }

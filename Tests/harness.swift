@@ -1,6 +1,8 @@
 import AVFoundation
 import Combine
 import Foundation
+import Network
+import Security
 
 setvbuf(stdout, nil, _IOLBF, 0)   // a crash shouldn't lose the lines before it
 let mediaDir = URL(fileURLWithPath: CommandLine.arguments[1])
@@ -22,6 +24,20 @@ check(dec?.payload == "{\"type\":\"PING\"}" && dec?.destination == "receiver-0" 
 // WebVTT parse
 let cues = WebVTT.parse("WEBVTT\n\n00:01.000 --> 00:04.000\nA\n\n01:00:02.500 --> 01:00:03.000 align:start\nB\n")
 check(cues.count == 2 && cues[0].start == 1 && cues[1].start == 3602.5, "WebVTT parse")
+// A time that can't be real (infinite, not a number, past ~115 days) drops its cue where it is
+// read, and any time is written out without trapping: `--> inf:00.000` in a .vtt beside a video
+// crashed the app when it was served (2026-12-04).
+let impossible = WebVTT.parse("WEBVTT\n\n00:00:01.000 --> inf:00.000\nA\n\n00:00:02.000 --> nan:00.000\nB\n\n1e300:00.000 --> 00:00:04.000\nC\n\n00:00:05.000 --> 00:00:06.000\nD\n")
+check(impossible.map(\.text) == ["D"], "WebVTT: cues with impossible times are dropped (\(impossible.map(\.text)))")
+check(WebVTT.stamp(.infinity) == "00:00:00.000" && WebVTT.stamp(.nan) == "00:00:00.000" && WebVTT.stamp(1e300) == WebVTT.stamp(WebVTT.latest)
+      && WebVTT.stamp(61.5) == "00:01:01.500", "WebVTT: any time is written without a crash (\(WebVTT.stamp(61.5)))")
+check(TimeInterval.infinity.srtTimestamp == "00:00:00,000" && TimeInterval.nan.srtTimestamp == "00:00:00,000"
+      && (1e300 as TimeInterval).srtTimestamp == (1e7 as TimeInterval).srtTimestamp && (3661.25 as TimeInterval).srtTimestamp == "01:01:01,250",
+      "OCR SRT: any time is written without a crash (\((3661.25 as TimeInterval).srtTimestamp))")
+let damagedIndex = try? VobSubIDX("id: en, index: 0\ntimestamp: 00:00:01:000, filepos: 000000000\ntimestamp: inf:00:00:000, filepos: 000000800\n"
+    + "timestamp: 00:00:1e300:000, filepos: 000001000\ntimestamp: 00:00:03:500, filepos: 000001800\n")
+check(damagedIndex?.timestamps == [1, 3.5] && damagedIndex?.offsets == [0, 0x1800],
+      "VobSub index: a line with an impossible time is skipped (\(damagedIndex?.timestamps ?? []))")
 
 // Probe
 let info = try! await_ { try await MediaProbe.shared.probe(mkv) }.get()
@@ -130,6 +146,17 @@ check(PlaybackController.openingSubtitle(summaryChoices, audio: nil, added: [], 
       "a video starts with the subtitle picked for it")
 check(PlaybackController.openingSubtitle(summaryChoices, audio: nil, added: [], pick: nil)
       == PlaybackController.startingSubtitle(summaryChoices, audio: nil, added: []), "with no pick, the rules decide")
+// The subtitle picked in the details panel before Play is for that video only (2026-12-04): Off
+// picked for a video whose file turned out to be missing went on to the next video played.
+do {
+    let pickedFor = UUID(), playedNext = UUID()
+    var kept = false, passedOn = true
+    if case .off = PlaybackController.subtitleStart((item: pickedFor, start: .off), for: pickedFor) { kept = true }
+    if case .automatic = PlaybackController.subtitleStart((item: pickedFor, start: .off), for: playedNext) { passedOn = false }
+    var none = false
+    if case .automatic = PlaybackController.subtitleStart(nil, for: playedNext) { none = true }
+    check(kept && !passedOn && none, "a subtitle picked in the details panel before Play starts that video, and no other")
+}
 // "Automatically install subtitles" is on until it is turned off (the user's request, 2026-12-01).
 check(Prefs.bool(Prefs.autoInstallSubtitles), "Settings: subtitles found online that match are installed by themselves unless turned off")
 
@@ -183,18 +210,150 @@ let direct = StreamSession(plan: mp4Plan, source: mp4, duration: mp4Info.duratio
 MediaServer.shared.register(direct)
 let host = NetworkUtil.primaryIPv4() ?? "127.0.0.1"
 print("  LAN host:", host)
-let durl = try! await_ { await MediaServer.shared.url(path: direct.directPath, host: host) }.get()
+let durl = try! await_ { try await MediaServer.shared.url(path: direct.directPath, host: host) }.get()
 let (st, body, hdrs) = fetch(durl, range: "bytes=100-199")
 check(st == 206 && body.count == 100 && (hdrs["Access-Control-Allow-Origin"] as? String) == "*", "range request 206 + CORS")
 let size = (try! FileManager.default.attributesOfItem(atPath: mp4.path)[.size] as! NSNumber).intValue
 let (st2, body2, _) = fetch(durl)
 check(st2 == 200 && body2.count == size, "full GET returns whole file")
 
+// How the server treats connections (2026-12-04): a second server is refused the first one's
+// port and takes another; a connection that sends no request, or stops between requests, is
+// closed; past the limit the one waiting longest makes way, or the newcomer when all are busy;
+// a device hanging up cancels the work for its request; and an answer that takes a while is
+// not cut off by any of it. Short limits here; the app's are 15 s, 60 s and 64 connections.
+do {
+    final class RawClient: @unchecked Sendable {
+        let connection: NWConnection
+        var received = Data()
+        var ended = false
+        init(_ port: UInt16) {
+            connection = NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!, using: .tcp)
+            connection.stateUpdateHandler = { [weak self] state in
+                switch state {
+                case .failed, .cancelled: self?.ended = true
+                default: break
+                }
+            }
+            connection.start(queue: .main)
+            read()
+        }
+        private func read() {
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { [weak self] data, _, complete, error in
+                guard let self else { return }
+                if let data { self.received.append(data) }
+                if complete || error != nil { self.ended = true } else { self.read() }
+            }
+        }
+        func send(_ text: String) { connection.send(content: Data(text.utf8), completion: .idempotent) }
+        func get(_ path: String) { send("GET \(path) HTTP/1.1\r\nHost: test\r\n\r\n") }
+        var text: String { String(decoding: received, as: UTF8.self) }
+    }
+    final class WorkSeen: @unchecked Sendable { var started = false; var canceled = false }
+    let seen = WorkSeen()
+    let handler: HTTPServer.Handler = { req in
+        switch req.path {
+        case "/slow":
+            seen.started = true
+            do { try await Task.sleep(nanoseconds: 20_000_000_000) } catch { seen.canceled = true }
+            return .text("late", type: "text/plain")
+        case "/wait":
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            return .text("waited", type: "text/plain")
+        case "/hold":
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            return .text("held", type: "text/plain")
+        default:
+            return .text("hello", type: "text/plain")
+        }
+    }
+    check(try! await_ { await HTTPServer().waitForPort(upTo: 0.2) }.get() == 0, "server: no port is reported before it listens")
+    let quick = HTTPServer(limits: .init(connections: 64, headerSeconds: 0.6, idleSeconds: 1.2, stallSeconds: 5))
+    quick.handler = handler
+    quick.start()
+    let quickPort = try! await_ { await quick.waitForPort() }.get()
+    check(quickPort != 0 && Int(quickPort) != durl.port, "server: a second one is refused the first one's port and takes another (\(quickPort), first \(durl.port ?? 0))")
+
+    let silent = RawClient(quickPort)
+    spin(0.3)
+    let openAtFirst = !silent.ended
+    spin(2) { silent.ended }
+    check(openAtFirst && silent.ended, "server: a connection that sends no request is closed after the time for headers")
+
+    let dribbler = RawClient(quickPort)
+    dribbler.send("GET /hel")
+    spin(0.4)
+    dribbler.send("lo HT")   // more bytes don't buy more time
+    spin(2) { dribbler.ended }
+    check(dribbler.ended && dribbler.received.isEmpty, "server: headers sent a little at a time are cut off at the time for headers")
+
+    let kept = RawClient(quickPort)
+    kept.get("/hello")
+    spin(2) { kept.text.hasSuffix("hello") }
+    spin(0.8)   // past the time for headers, within the idle time
+    let openBetween = !kept.ended
+    kept.get("/hello")
+    spin(2) { kept.text.components(separatedBy: "hello").count == 3 }
+    let secondAnswered = kept.text.components(separatedBy: "hello").count == 3
+    spin(3) { kept.ended }
+    check(openBetween && secondAnswered && kept.ended, "server: a kept-alive connection takes the next request within the idle time and is closed after it")
+
+    let patient = RawClient(quickPort)
+    patient.get("/wait")
+    spin(4) { patient.text.hasSuffix("waited") }
+    check(patient.text.hasSuffix("waited") && patient.text.hasPrefix("HTTP/1.1 200"), "server: an answer that takes longer than the idle time isn't cut off")
+
+    let quitter = RawClient(quickPort)
+    quitter.get("/slow")
+    spin(2) { seen.started }
+    quitter.connection.cancel()
+    spin(2) { seen.canceled }
+    check(seen.started && seen.canceled, "server: a device hanging up cancels the work for its request")
+    spin(3) { quick.openConnections == 0 }
+    check(quick.openConnections == 0, "server: closed connections are forgotten (\(quick.openConnections) left)")
+
+    let capped = HTTPServer(limits: .init(connections: 3, headerSeconds: 10, idleSeconds: 10, stallSeconds: 10))
+    capped.handler = handler
+    capped.start()
+    let cappedPort = try! await_ { await capped.waitForPort() }.get()
+    var crowd: [RawClient] = []
+    for _ in 0..<3 { crowd.append(RawClient(cappedPort)); spin(0.15) }
+    let fourth = RawClient(cappedPort)
+    spin(1) { crowd[0].ended }
+    check(crowd[0].ended && !crowd[1].ended && !crowd[2].ended && !fourth.ended && capped.openConnections == 3,
+          "server: past the limit the connection waiting longest makes way")
+    for c in [crowd[1], crowd[2], fourth] { c.get("/hold") }
+    spin(0.5)
+    let turnedAway = RawClient(cappedPort)
+    spin(1.5) { turnedAway.ended }
+    check(turnedAway.ended && !crowd[1].ended && !crowd[2].ended && !fourth.ended,
+          "server: with every connection busy a new one is turned away, and none of the busy ones is cut off")
+    spin(3) { fourth.text.hasSuffix("held") }
+    check(fourth.text.hasSuffix("held"), "server: the busy connections are answered")
+}
+
 // HLS for Apple with subtitles (copy video): complete VOD playlist, keyframe grid
 let subCues = try! await_ { try await SubtitleLoader.shared.cues(for: choices[0], media: mkv) }.get()
 check(subCues.count == 2, "embedded SRT extracted (\(subCues.count) cues)")
 let kf = try! await_ { try await KeyframeIndex.shared.keyframes(for: mkv, streamIndex: 0) }.get()
 print("  keyframes:", kf)
+// A load given up while the keyframes are read (a seek during "Indexing keyframes…") leaves the
+// scan going for the load that replaces it, which waits for that scan rather than starting over
+// (2026-12-04).
+do {
+    let copy = FileManager.default.temporaryDirectory.appendingPathComponent("harness-keyframes-\(UUID().uuidString).mkv")
+    try! FileManager.default.copyItem(at: mkv, to: copy)
+    let givenUp = Task { () -> Result<[Double], Error> in
+        withUnsafeCurrentTask { $0?.cancel() }
+        do { return .success(try await KeyframeIndex.shared.keyframes(for: copy, streamIndex: 0)) } catch { return .failure(error) }
+    }
+    let replacing = await_ { try await KeyframeIndex.shared.keyframes(for: copy, streamIndex: 0) }
+    let givenUpResult = try? await_ { await givenUp.value }.get()
+    check((try? replacing.get()) == kf && (try? givenUpResult?.get()) == kf,
+          "a keyframe scan goes on for the next load when the load that started it is given up (\(String(describing: givenUpResult)))")
+    try? FileManager.default.removeItem(at: KeyframeIndex.cacheFile(for: copy, streamIndex: 0))
+    try? FileManager.default.removeItem(at: copy)
+}
 let copyGrid = SegmentGrid.keyframes(kf, duration: info.duration)
 check(copyGrid.count == 4 && copyGrid.index(at: 25) == 2 && copyGrid.nearestIndex(to: 20.80) == 2, "keyframe grid: \(copyGrid.starts)")
 let s1 = StreamSession(plan: applePlan, source: mkv, duration: info.duration, grid: copyGrid, cues: subCues)
@@ -210,7 +369,7 @@ try? card?.write(to: mediaDir.appendingPathComponent("title-card.jpg"))
 s1.intro = StreamSession.Intro(card: card!, size: CGSize(width: 1920, height: 1080), atSegment: 0, hardware: true, format: TitleCard.Format(plan: applePlan))
 let st1 = await_ { try await s1.start(at: 0) }
 check((try? st1.get()) != nil, "apple session started \((try? st1.get()) == nil ? "\(st1)" : "")")
-let master = try! await_ { await MediaServer.shared.url(path: s1.masterPath, host: host) }.get()
+let master = try! await_ { try await MediaServer.shared.url(path: s1.masterPath, host: host) }.get()
 let (masterStatus, mdata, _) = fetch(master)
 let masterText = String(decoding: mdata, as: UTF8.self)
 print(masterText.split(separator: "\n").map { "  | " + $0 }.joined(separator: "\n"))
@@ -281,8 +440,14 @@ let s1b = StreamSession(plan: applePlan, source: mkv, duration: info.duration, g
 s1b.intro = StreamSession.Intro(card: card!, size: CGSize(width: 1920, height: 1080), atSegment: 2, hardware: true, format: TitleCard.Format(plan: applePlan))
 let midPlaylist = s1b.mediaPlaylist() ?? ""
 check(midPlaylist.hasPrefix("#EXTM3U\n#EXT-X-VERSION:7") && midPlaylist.contains("#EXT-X-MAP:URI=\"init.mp4\"\n#EXTINF:") && midPlaylist.contains("seg00001.m4s\n#EXT-X-DISCONTINUITY\n#EXT-X-MAP:URI=\"intro-init.mp4\"")
-      && s1b.deviceTime(forFileTime: 5) == 5 && abs(s1b.deviceTime(forFileTime: 25) - (25 + TitleCard.seconds)) < 0.001 && s1b.deviceStartTime(forFileTime: 22) == copyGrid.start(of: 2),
+      && s1b.deviceTime(forFileTime: 5) == 5 && abs(s1b.deviceTime(forFileTime: 25) - (25 + TitleCard.seconds)) < 0.001,
       "a card before the resume segment sits between two discontinuities; earlier times are unchanged")
+// The device is started a little into the card, since it starts at the keyframe at or before the
+// place it is given: the card's own, not the film's before it (2026-12-04).
+let cardStart = s1b.deviceStartTime(forFileTime: 22)
+check(cardStart > copyGrid.start(of: 2) && cardStart <= copyGrid.start(of: 2) + 1 && s1b.fileTime(forDeviceTime: cardStart) == copyGrid.start(of: 2)
+      && s1.deviceStartTime(forFileTime: 0) == 0,
+      "a resume with a card starts inside the card (\(cardStart), card at \(copyGrid.start(of: 2))), and a card at the start from 0")
 
 // AVPlayer plays it from the start and reports a real duration
 let player = AVPlayer()
@@ -314,7 +479,7 @@ let s2 = StreamSession(plan: castPlan, source: mkv, duration: info.duration, gri
 MediaServer.shared.register(s2)
 let started2 = await_ { try await s2.start(at: 20) }
 check((try? started2.get()) != nil, "cast session started at 20 s")
-let curl = try! await_ { await MediaServer.shared.url(path: s2.streamPath, host: host) }.get()
+let curl = try! await_ { try await MediaServer.shared.url(path: s2.streamPath, host: host) }.get()
 let probe = Process(); probe.executableURL = FFmpeg.ffprobe; let pipe = Pipe(); probe.standardOutput = pipe
 probe.arguments = ["-v", "error", "-show_entries", "stream=codec_name,channels,width,height,pix_fmt", "-of", "compact", curl.absoluteString]
 try! probe.run(); probe.waitUntilExit()
@@ -342,6 +507,46 @@ s2.stop()
 // Thumbnail
 let thumb = try! await_ { await Thumbnailer.shared.frame(mkv, at: 10, width: 240) }.get()
 check((thumb?.count ?? 0) > 1000, "thumbnail frame from MKV (\(thumb?.count ?? 0) bytes)")
+// A grab from a file that never answers (here a named pipe nothing writes to; in life a network
+// disk that stopped answering) gives up at its time limit, once, not twice (2026-12-04): such
+// grabs held the places every later grab waited for, the poster of each video start included.
+do {
+    let fifo = FileManager.default.temporaryDirectory.appendingPathComponent("harness-silent-\(UUID().uuidString).mkv")
+    if mkfifo(fifo.path, 0o600) == 0 {
+        let began = Date()
+        let silent = await_ { await Thumbnailer.shared.frame(fifo, at: 10, width: 160) }
+        let waited = Date().timeIntervalSince(began)
+        var gaveUp = false
+        if case .success(nil) = silent { gaveUp = true }
+        check(gaveUp && waited > Thumbnailer.grabTimeout - 1 && waited < Thumbnailer.grabTimeout + 4,
+              "a frame grab from a file that never answers gives up after \(Int(Thumbnailer.grabTimeout)) seconds (\(String(format: "%.1f", waited)) s)")
+        try? FileManager.default.removeItem(at: fifo)
+    } else {
+        check(false, "named pipe for the silent-file grab")
+    }
+}
+// A run with a time limit that was canceled, whose process ignores the signal (one stuck on a
+// disk that stopped answering), is answered at that limit and its process killed (2026-12-04):
+// its caller waited for good, holding one of the few places for grabs or probes.
+do {
+    let stubborn = Task { try await FFmpeg.run(URL(fileURLWithPath: "/bin/sh"), ["-c", "trap '' TERM; exec /bin/sleep 7.34"], timeout: 1) }
+    spin(0.3)
+    stubborn.cancel()
+    let began = Date()
+    let ended = await_ { try await stubborn.value }
+    let waited = Date().timeIntervalSince(began)
+    var canceled = false
+    if case .failure(let e) = ended { canceled = e is CancellationError }
+    spin(3.5)
+    let pgrep = Process(), found = Pipe()
+    pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+    pgrep.arguments = ["-f", "sleep 7.34"]
+    pgrep.standardOutput = found
+    try? pgrep.run(); pgrep.waitUntilExit()
+    let left = String(decoding: found.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    check(canceled && waited < 2.5 && left.isEmpty,
+          "a canceled run whose process ignores the signal ends at its time limit, and the process is killed (\(String(format: "%.1f", waited)) s, \(ended), left: \(left))")
+}
 print("  movieHash:", OpenSubtitlesClient.movieHash(for: mkv) ?? "nil")
 s1.stop(); s2.stop()
 
@@ -356,7 +561,7 @@ MediaServer.shared.register(s3)
 let ok3 = await_ { try await s3.start(at: 0) }
 check((try? ok3.get()) != nil, "HDR transcode started")
 _ = try? await_ { try await s3.segment(0) }.get()
-let hurl = try! await_ { await MediaServer.shared.url(path: s3.streamPath, host: host) }.get()
+let hurl = try! await_ { try await MediaServer.shared.url(path: s3.streamPath, host: host) }.get()
 let p3 = Process(); p3.executableURL = FFmpeg.ffprobe; let pipe3 = Pipe(); p3.standardOutput = pipe3
 p3.arguments = ["-v", "error", "-select_streams", "v", "-show_entries", "stream=codec_name,pix_fmt,color_transfer,color_primaries,width,height", "-of", "compact", hurl.absoluteString]
 try! p3.run(); p3.waitUntilExit()
@@ -419,6 +624,22 @@ do {
     Prefs.defaults.set(before, forKey: Prefs.subtitleScale)
 }
 
+// Chromecast subtitle style (Settings > Subtitles, 2026-12-04): the outline as before unless
+// the dark box is chosen. Both send every key, so a switch replaces all of the other's look.
+do {
+    Prefs.defaults.removeObject(forKey: Prefs.castSubtitleStyle)
+    check(CastSubtitleStyle.current == .outline, "Chromecast subtitles have the outline unless another style is chosen")
+    let outline = CastTarget.textTrackStyle(scale: 1.2, style: .outline)
+    let box = CastTarget.textTrackStyle(scale: 1.2, style: .darkBox)
+    check(outline["edgeType"] as? String == "OUTLINE" && outline["backgroundColor"] as? String == "#00000000"
+          && box["edgeType"] as? String == "NONE" && box["backgroundColor"] as? String == "#000000BF"
+          && Set(outline.keys) == Set(box.keys) && box["fontScale"] as? Double == 1.2 && box["foregroundColor"] as? String == "#FFFFFFFF",
+          "Chromecast subtitle styles: white outlined text, or white text on a translucent box, each with every key")
+    Prefs.defaults.set(CastSubtitleStyle.darkBox.rawValue, forKey: Prefs.castSubtitleStyle)
+    check(CastTarget.textTrackStyle(scale: 1)["edgeType"] as? String == "NONE", "the style chosen in Settings is the one sent")
+    Prefs.defaults.removeObject(forKey: Prefs.castSubtitleStyle)
+}
+
 // Delete File: the file goes (to the Trash in the app; removed outright here), it leaves every
 // playlist, its progress is forgotten, and a file that can't be trashed stays listed.
 do {
@@ -459,6 +680,113 @@ do {
     let away = lib.deleteFiles([unplugged])   // adding skips files that aren't there, so only the answer is checked
     check(away.count == 1, "a file on a disk that isn't connected is reported, not taken as deleted (\(away.count) failures)")
     lib.deletePlaylist(pl)
+    try? FileManager.default.removeItem(at: dir)
+}
+
+// Delete File forgets the deleted file's typed name and corrected title; Remove keeps them (2026-12-04)
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("harness-forget-\(UUID().uuidString)", isDirectory: true)
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let gone = dir.appendingPathComponent("gone.mp4"), stays = dir.appendingPathComponent("stays.mp4")
+    try! Data("x".utf8).write(to: gone); try! Data("x".utf8).write(to: stays)
+    let library = Library(storeURL: dir.appendingPathComponent("library.json"))
+    let pl = library.playlists[0].id
+    let rows = library.add([gone, stays], to: pl)
+    library.setName("Mine", for: gone)
+    TitleOverrides.set(MediaTitle(title: "Heat", year: 1995), for: gone)
+    library.setName("Kept", for: stays)
+    library.remove(Set(rows.filter { $0.url == stays }.map(\.id)), from: pl)
+    _ = library.deleteFiles([gone], trash: { try FileManager.default.removeItem(at: $0) })
+    check(TitleOverrides.name(for: gone) == nil && TitleOverrides.title(for: gone) == nil && TitleOverrides.name(for: stays) == "Kept",
+          "Delete File: the typed name and corrected title go with the file; a row only removed keeps its name")
+    TitleOverrides.setName(nil, for: stays)
+    library.saveNow()   // before its folder goes, rather than half a second after
+    try? FileManager.default.removeItem(at: dir)
+}
+
+// Undo doesn't bring back a subtitle file removed after the change it takes back (2026-12-04)
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("harness-undo-subtitle-\(UUID().uuidString)", isDirectory: true)
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let files = ["A.mkv", "B.mkv"].map { dir.appendingPathComponent($0) }
+    files.forEach { FileManager.default.createFile(atPath: $0.path, contents: Data()) }
+    let library = Library(storeURL: dir.appendingPathComponent("library.json"))
+    let undo = UndoManager()
+    undo.groupsByEvent = false
+    library.undoManager = undo
+    @MainActor func step(_ change: () -> Void) { undo.beginUndoGrouping(); change(); undo.endUndoGrouping() }
+    let pl = library.playlists[0].id
+    step { _ = library.add(files, to: pl) }
+    let old = dir.appendingPathComponent("B.en.srt"), new = dir.appendingPathComponent("B.fr.srt")
+    library.attachSubtitle(old, toFile: files[1])
+    let a = library.playlists[0].items.first { $0.url == files[0] }!
+    step { library.remove([a.id], from: pl) }
+    library.detachSubtitle(old, fromFile: files[1])
+    library.attachSubtitle(new, toFile: files[1])
+    undo.undo()
+    check(library.playlists[0].items.count == 2 && library.attachedSubtitles(ofFile: files[1]) == [new],
+          "undo puts the removed row back, and the other video keeps its subtitles as they are now (\(library.attachedSubtitles(ofFile: files[1]).map(\.lastPathComponent)))")
+    library.saveNow()
+    try? FileManager.default.removeItem(at: dir)
+}
+
+// The saved library is read entry by entry, carries its format, and forgets state for files in no playlist (2026-12-04)
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("harness-lenient-\(UUID().uuidString)", isDirectory: true)
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let store = dir.appendingPathComponent("library.json")
+    let heat = "/tmp/harness-lenient/Heat.1995.mkv", alien = "/tmp/harness-lenient/Alien.1979.mkv", gone = "/tmp/harness-lenient/Gone.mkv"
+    let damaged = """
+    {"playlists":[{"id":"\(UUID())","name":"Films","items":[{"id":"\(UUID())","url":"file://\(heat)"},{"id":"\(UUID())"},
+      {"id":"\(UUID())","url":"file://\(alien)","extraSubtitles":["file:///tmp/harness-lenient/Alien.en.srt",5]}]},7],
+     "progress":{"\(heat)":{"position":600,"duration":6000,"updated":0},"\(alien)":{"position":"soon"}},
+     "watched":["\(alien)"]}
+    """
+    try! Data(damaged.utf8).write(to: store)
+    let read = Library(storeURL: store)
+    let items = read.playlists.flatMap(\.items)
+    let copy = try? String(contentsOf: dir.appendingPathComponent("library.unreadable.json"), encoding: .utf8)
+    check(read.playlists.map(\.name) == ["Films"] && items.map(\.url.path) == [heat, alien] && items[1].extraSubtitles.count == 1
+          && read.resumePosition(for: URL(fileURLWithPath: heat)) == 600 && read.watched == [alien]
+          && read.loadProblem?.contains("2 of your saved playlists or videos") == true && copy == damaged,
+          "a library with bad entries keeps the rest, says so, and keeps the file as it was (\(read.loadProblem ?? "no message"))")
+    read.saveNow()
+    let saved = (try? JSONSerialization.jsonObject(with: Data(contentsOf: store))) as? [String: Any]
+    check(saved?["format"] as? Int == Library.format && Library.format == 2, "the saved library says its format (\(saved?["format"] ?? "none"))")
+
+    let clean = dir.appendingPathComponent("clean.json")
+    try! Data("""
+    {"playlists":[{"id":"\(UUID())","name":"Films","items":[{"id":"\(UUID())","url":"file://\(heat)"}]}],
+     "progress":{"\(heat)":{"position":600,"duration":6000,"updated":0},"\(gone)":{"position":60,"duration":6000,"updated":0}},
+     "watched":["\(gone)"],"subtitlePicks":{"\(heat)":"off","\(gone)":"off"},"convertedByHand":["\(gone)"],
+     "convertedAfterFailure":["\(gone)\\nLiving Room TV","\(heat)\\nLiving Room TV"]}
+    """.utf8).write(to: clean)
+    let pruned = Library(storeURL: clean)
+    let heatURL = URL(fileURLWithPath: heat), goneURL = URL(fileURLWithPath: gone)
+    check(Set(pruned.progress.keys) == [heat, gone] && pruned.watched == [gone] && pruned.subtitlePick(for: goneURL) == nil
+          && pruned.subtitlePick(for: heatURL) == "off" && !pruned.convertsVideo(goneURL, on: "Living Room TV")
+          && pruned.convertsVideo(heatURL, on: "Living Room TV") && pruned.loadProblem == nil,
+          "at launch, the settings kept for a file in no playlist are forgotten, but not its place or watched mark")
+
+    let newer = dir.appendingPathComponent("newer.json")
+    try! Data(#"{"format":99,"playlists":[],"progress":{}}"#.utf8).write(to: newer)
+    let later = Library(storeURL: newer)
+    check(FileManager.default.fileExists(atPath: dir.appendingPathComponent("newer.newer.json").path),
+          "a library written by a later version is copied before this one saves over it")
+    pruned.saveNow(); later.saveNow()
+    try? FileManager.default.removeItem(at: dir)
+}
+
+// Settings > General > Clear…: the watched list is emptied, copies beside it included (2026-12-04)
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("harness-clear-watched-\(UUID().uuidString)", isDirectory: true)
+    try! WatchedList.add(.init(title: "Heat (1995)", filename: "Heat.1995.mkv", played: Date()), in: dir)
+    try! Data("[".utf8).write(to: WatchedList.unreadableURL(in: dir))
+    try! Data("old".utf8).write(to: dir.appendingPathComponent("watched-videos (from Movies).txt"))
+    let before = WatchedList.entries(in: dir).count
+    WatchedList.clear(in: dir)
+    let left = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+    check(before == 1 && WatchedList.entries(in: dir).isEmpty && left.isEmpty, "clearing the watched list leaves nothing of it (\(left))")
     try? FileManager.default.removeItem(at: dir)
 }
 
@@ -870,6 +1198,10 @@ do {
     // The subtitle picked by hand for a video is saved with the library and read back.
     do {
         let file = URL(fileURLWithPath: "/tmp/harness-subtitle-pick.mkv")
+        // Listed: a library read at launch forgets the settings of files in no playlist (2026-12-04).
+        FileManager.default.createFile(atPath: file.path, contents: Data())
+        let listedIn = lib.newPlaylist(named: "Harness subtitle pick")
+        check(lib.add([file], to: listedIn).count == 1, "the video whose subtitle pick is saved is listed")
         lib.rememberSubtitlePick("embedded-3", for: file)
         lib.saveNow()
         check(Library().subtitlePick(for: file) == "embedded-3", "a subtitle picked by hand is saved for its video and read back")
@@ -879,11 +1211,18 @@ do {
         lib.forgetSubtitlePick(for: file)
         lib.saveNow()
         check(Library().subtitlePick(for: file) == nil, "a forgotten pick leaves the rules to decide (a file added while it isn't playing)")
+        lib.deletePlaylist(listedIn)
+        lib.saveNow()
+        try? FileManager.default.removeItem(at: file)
     }
 
     // Convert This Video, and conversion learned from a failure untouched, per screen (2026-12-02).
     do {
         let file = URL(fileURLWithPath: "/tmp/harness-convert.mkv")
+        // Listed: a library read at launch forgets the settings of files in no playlist (2026-12-04).
+        FileManager.default.createFile(atPath: file.path, contents: Data())
+        let listedIn = lib.newPlaylist(named: "Harness convert")
+        check(lib.add([file], to: listedIn).count == 1, "the video whose conversion is saved is listed")
         lib.setConverts(false, file)
         check(!lib.convertsVideo(file, on: "mac"), "a video isn't converted unless set to be")
         lib.rememberConversionAfterFailure(file, on: "cast:abc")
@@ -896,7 +1235,9 @@ do {
         lib.setConverts(false, file)
         check(!lib.convertsVideo(file, on: "mac") && !lib.convertsVideo(file, on: "cast:abc"),
               "turning Convert This Video off sends it untouched again everywhere")
+        lib.deletePlaylist(listedIn)
         lib.saveNow()
+        try? FileManager.default.removeItem(at: file)
     }
 
     // Locate… takes a video's subtitle pick and Convert This Video to its new path; trashing the
@@ -1061,6 +1402,60 @@ check(heat.tvLines(lookedUp: true) == ("Heat", nil) && heat.tvLines(lookedUp: fa
 check(rarbg.tvLines(lookedUp: true) == ("Season 4, Episode 7", nil) && rarbg.tvLines(lookedUp: false) == ("Season 4, Episode 7", nil)
       && MediaTitle.parse(fileName: "Marvels.Agents.of.S.H.I.E.L.D.S02E05.720p").tvLines(lookedUp: true) == ("Season 2, Episode 5", nil),
       "TV panel: an episode is its season and episode alone, without the show's name")
+// Two episodes in one file (2026-12-04): the first is the one looked up, both are shown
+do {
+    let forms = ["Friends.S02E12E13.720p", "Friends.S02E12-E13.720p", "Friends S02E12-13"].map { MediaTitle.parse(fileName: $0) }
+    check(forms.allSatisfy { $0.title == "Friends" && $0.season == 2 && $0.episode == 12 && $0.lastEpisode == 13 }
+          && forms.allSatisfy { $0.displayName == "Friends S2 E12\u{2013}13" && $0.episodeLabel == "Season 2, Episodes 12\u{2013}13" },
+          "two episodes in one file: season 2, episode 12, shown as E12–13 (\(forms.map(\.displayName)))")
+    let one = MediaTitle.parse(fileName: "Show.S01E01-1080p.WEB")
+    check(one.episode == 1 && one.lastEpisode == nil && one.displayName == "Show S1 E1", "a picture size after an episode isn't a second episode (\(one.displayName))")
+    let friends = SeriesName.title(fromFileName: "Friends.S02E12E13.720p")
+    check(friends == "Friends" && SeriesName.seasonPlaylist(forFileName: "Friends.S02E12-E13.720p") == "Friends S2",
+          "two episodes in one file go into their season's playlist (\(friends ?? "nil"))")
+}
+
+// A bracketed number after the title is the episode's, as fan releases write it (2026-12-04)
+do {
+    let vcb = MediaTitle.parse(fileName: "[VCB-Studio] Show [01][Ma10p_1080p][x265_flac]")
+    let version = MediaTitle.parse(fileName: "[Group] Some Show [12v2] [1080p]")
+    check(vcb.title == "Show" && vcb.episode == 1 && vcb.season == nil && vcb.displayName == "Show E1"
+          && version.title == "Some Show" && version.episode == 12,
+          "a bracketed episode number: \(vcb.displayName), \(version.displayName)")
+    check(SeriesName.title(fromFileName: "[VCB-Studio] Show [01][Ma10p_1080p][x265_flac]") == "Show"
+          && MediaTitle.parse(fileName: "Heat [1995]").displayName == "Heat (1995)"
+          && MediaTitle.parse(fileName: "Inception (2010) [1080p] [YTS.MX]").displayName == "Inception (2010)"
+          && MediaTitle.parse(fileName: "Show.S01E02 [03]").episode == 2,
+          "a bracketed episode number groups as a show; a year in brackets is still a year; another marker comes first")
+}
+
+// A name that starts with the episode's number takes its show from the folder (2026-12-04)
+do {
+    let shows = URL(fileURLWithPath: "/tmp/harness-shows", isDirectory: true)
+    let pilot = shows.appendingPathComponent("Breaking Bad/Season 1/S01E01 - Pilot.mkv")
+    let fifth = shows.appendingPathComponent("Breaking Bad/Season 2/E05.mkv")
+    let pack = shows.appendingPathComponent("Breaking.Bad.S01.1080p.BluRay.x264-GRP/S01E03.mkv")
+    let who = shows.appendingPathComponent("Doctor Who (2005)/Series 1/1x02 - The End of the World.mkv")
+    let loose = URL(fileURLWithPath: "/Users/someone/Downloads/S01E01 - Pilot.mkv")
+    let film = shows.appendingPathComponent("Star Wars/Episode 4 A New Hope 1977.mkv")
+    let read = [pilot, fifth, pack].map(MediaTitle.parse(url:))
+    check(read.map(\.displayName) == ["Breaking Bad S1 E1", "Breaking Bad S2 E5", "Breaking Bad S1 E3"] && read.allSatisfy { $0.title == "Breaking Bad" },
+          "an episode named by its number alone: the show from its folder, the season from a season's folder (\(read.map(\.displayName)))")
+    let doctor = MediaTitle.parse(url: who)
+    check(doctor.title == "Doctor Who" && doctor.year == 2005 && doctor.season == 1 && doctor.episode == 2,
+          "a show's folder with its year: looked up as that year's show (\(doctor.displayName))")
+    check(!MediaTitle.parse(url: loose).isEpisode && MediaTitle.parse(url: loose).displayName == "S01E01 - Pilot"
+          && !MetadataLookup.looksUpByItself(loose) && MetadataLookup.looksUpByItself(pilot),
+          "in Downloads there is no show to take: the name stays, and it isn't looked up online")
+    check(MediaTitle.parse(url: film).displayName == "Episode 4 A New Hope (1977)" && MetadataLookup.looksUpByItself(film),
+          "a film whose name starts with \"Episode\" is still a film (\(MediaTitle.parse(url: film).displayName))")
+    check(!MediaTitle.parse(fileName: "S01E01 - Pilot").isEpisode && MediaItem(url: pilot).displayName == "Breaking Bad S1 E1",
+          "parse(fileName:) reads the name alone as before; a row reads it with its folder")
+    let season = MainActor.assumeIsolated { Library.playlistName(for: [pilot, pilot.deletingLastPathComponent().appendingPathComponent("S01E02 - Cat's in the Bag.mkv")]) }
+    check(SeriesName.seasonPlaylist(for: pilot) == "Breaking Bad S1" && season == "Breaking Bad S1",
+          "an episode named by its number alone goes into its season's playlist")
+}
+
 // Subtitle release names against the video's file name
 let video = "The.Sopranos.S04E07.1080p.BluRay.x265-RARBG"
 let releaseCases: [(String, Bool, String)] = [
@@ -1090,6 +1485,82 @@ check(ReleaseMatch.group("Movie.2010.1080p.WEB.H-264") == nil && ReleaseMatch.gr
       "release group: a codec, an audio format or a title's own hyphen isn't a group; a region after the language is skipped")
 check(ReleaseMatch.group("Movie.2010.1080p.WEB-DL") == nil && ReleaseMatch.group("Spider-Man.2002.1080p") == nil
       && ReleaseMatch.group("x264-GRP.en") == "grp", "release group: a hyphenated tag or title isn't a group")
+// A plain name says nothing about which copy a subtitle was timed to (2026-12-04): "Heat (1995)"
+// for "Heat (1995).mkv" counted as the same release and was installed by itself, maybe out of
+// sync. It is a close match now, offered and never installed by itself; a release name still matches.
+check(!ReleaseMatch.isSameRelease("Heat (1995)", as: "Heat (1995)") && !ReleaseMatch.isSameRelease("Heat.1995.srt", as: "Heat (1995)")
+      && ReleaseMatch.closeness("Heat (1995)", to: "Heat (1995)") == 1 && ReleaseMatch.closeness("Heat.1995.srt", to: "Heat (1995)") == 1,
+      "subtitle match: a plain name equal to the video's is a close match, not the same release")
+check(ReleaseMatch.isSameRelease("Heat.1995.1080p.BluRay.x264", as: "Heat.1995.1080p.BluRay.x264")
+      && ReleaseMatch.isSameRelease("Heat 1995 1080p WEB-DL", as: "Heat.1995.1080p.WEB-DL")
+      && ReleaseMatch.isSameRelease("Heat.1995.1080p.BluRay.x264-GRP.srt", as: "Heat.1995.1080p.BluRay.x264-GRP")
+      && !ReleaseMatch.isSameRelease("Heat.1995.1080p.x264", as: "Heat.1995.1080p.x264"),
+      "subtitle match: a full release name equal to the video's is the same release; a resolution and codec alone don't name one")
+let hazMattEpisode = "The.Sopranos.S04E08.1080p.Bluray.10bit.x265.AAC.51-HazMatt"
+check(ReleaseMatch.isSameRelease(hazMattEpisode, as: hazMattEpisode + ".mp4")
+      && !ReleaseMatch.isSameRelease("The.Sopranos.S04E07.1080p.Bluray.10bit.x265.AAC.51-HazMatt", as: hazMattEpisode + ".mp4"),
+      "subtitle match: the HazMatt Sopranos name still matches its own episode and not the one before")
+// "Forced" in a film's own name doesn't make its subtitles forced (2026-12-04): only the parts after
+// the title are read, as for the language.
+func isForcedFile(_ path: String) -> Bool { SubtitleChoice.external(URL(fileURLWithPath: path)).isForced }
+check(!isForcedFile("/m/Forced Vengeance (1982).en.srt") && !isForcedFile("/m/Forced.Vengeance.1982.en.srt")
+      && !isForcedFile("/m/Subs/Forced Vengeance (1982).en.srt") && !isForcedFile("/m/Movie.Reinforced.srt"),
+      "forced subtitles: the word in a title isn't the flag")
+check(isForcedFile("/m/Movie.en.forced.srt") && isForcedFile("/m/Movie.forced.pt-BR.srt") && isForcedFile("/m/Movie.English (Forced).srt")
+      && isForcedFile("/m/Subs/3_English_Forced.srt") && isForcedFile("/m/Forced Vengeance (1982).en.forced.srt")
+      && isForcedFile("/m/Movie.2019.en.forced.4242.srt"),
+      "forced subtitles: the flag after the title is read")
+// A long video name is cut, between characters, so a download's file name fits APFS's 255 bytes
+// (2026-12-04): the save failed after OpenSubtitles had counted the download.
+let longTitle = String(repeating: "Größe ", count: 60) + "日本語"
+let longResult = OpenSubtitlesClient.Result(fileID: 12_345_678, release: "", fileName: "", language: "zh-CN", downloads: 0,
+                                            hearingImpaired: false, hashMatch: false, title: "")
+let longName = OpenSubtitlesClient.fileName(for: longResult, video: URL(fileURLWithPath: "/v/" + longTitle + ".mkv"))
+check((241...255).contains(longName.decomposedStringWithCanonicalMapping.utf8.count) && longName.hasSuffix(".zh-CN.12345678.srt")
+      && longTitle.hasPrefix(String(longName.dropLast(".zh-CN.12345678.srt".count)))
+      && OpenSubtitlesClient.fileID(ofDownloaded: OpenSubtitlesClient.downloadsFolder.appendingPathComponent(longName)) == 12_345_678,
+      "OpenSubtitles: a long video name is cut to fit a file name (\(longName.utf8.count) bytes)")
+check(OpenSubtitlesClient.fileName(for: longResult, video: URL(fileURLWithPath: "/v/Heat (1995).mkv")) == "Heat (1995).zh-CN.12345678.srt",
+      "OpenSubtitles: a short video name is kept whole")
+// After a 429 or a 5xx, nothing is sent to OpenSubtitles for as long as it asks, or a minute
+// (2026-12-04): a failed search was asked again each time the video was shown.
+let retryNow = Date(timeIntervalSince1970: 1_800_000_000)
+check(OpenSubtitlesClient.pauseLength(retryAfter: "120", now: retryNow) == 120 && OpenSubtitlesClient.pauseLength(retryAfter: nil, now: retryNow) == 60
+      && OpenSubtitlesClient.pauseLength(retryAfter: "0", now: retryNow) == 5 && OpenSubtitlesClient.pauseLength(retryAfter: "999999", now: retryNow) == 3600
+      && OpenSubtitlesClient.pauseLength(retryAfter: "Fri, 15 Jan 2027 08:05:00 GMT", now: retryNow) == 300
+      && OpenSubtitlesClient.pauseLength(retryAfter: "soon", now: retryNow) == 60,
+      "OpenSubtitles: a pause follows Retry-After, in seconds or as a date, else a minute (\(OpenSubtitlesClient.pauseLength(retryAfter: "Fri, 15 Jan 2027 08:05:00 GMT", now: retryNow)))")
+check(OpenSubtitlesClient.Failure.busy(Date().addingTimeInterval(30)).localizedDescription == "OpenSubtitles is busy. Try again in a minute."
+      && !OpenSubtitlesClient.Failure.busy(Date()).isKeyRefused, "OpenSubtitles: a pause is said plainly and isn't a refused key")
+// A lookup kept on disk is for the file as it was (2026-12-04): one replaced in place kept its old
+// exact match for 30 days and installed it on the new file.
+let stampAtLookup = OnlineSubtitleLookup.FileStamp(size: 1000, modified: Date(timeIntervalSince1970: 1_700_000_000))
+let exactOne = OpenSubtitlesClient.Result(fileID: 1, release: "", fileName: "", language: "en", downloads: 0,
+                                          hearingImpaired: false, hashMatch: true, title: "")
+var nameOne = exactOne; nameOne.hashMatch = false; nameOne.closeness = 1
+let stampedEntry = OnlineSubtitleLookup.Saved(best: exactOne, count: 1, checked: Date(), file: stampAtLookup)
+var resized = stampAtLookup; resized.size = 2000
+var redated = stampAtLookup; redated.modified = stampAtLookup.modified.addingTimeInterval(5)
+check(OnlineSubtitleLookup.fits(stampedEntry, file: stampAtLookup) && !OnlineSubtitleLookup.fits(stampedEntry, file: resized)
+      && !OnlineSubtitleLookup.fits(stampedEntry, file: redated) && OnlineSubtitleLookup.fits(stampedEntry, file: nil),
+      "OpenSubtitles lookup: a file of another size or date isn't the file looked up")
+check(!OnlineSubtitleLookup.fits(OnlineSubtitleLookup.Saved(best: exactOne, count: 1, checked: Date()), file: stampAtLookup)
+      && OnlineSubtitleLookup.fits(OnlineSubtitleLookup.Saved(best: nameOne, count: 1, checked: Date()), file: stampAtLookup)
+      && OnlineSubtitleLookup.fits(OnlineSubtitleLookup.Saved(best: nil, count: 0, checked: Date()), file: stampAtLookup),
+      "OpenSubtitles lookup: an exact match kept before files were stamped is looked up again; one by name is kept")
+let unstamped = try? JSONDecoder().decode([String: OnlineSubtitleLookup.Saved].self, from: Data(#"{"k":{"best":null,"count":0,"checked":0}}"#.utf8))
+let stampedBack = (try? JSONEncoder().encode(stampedEntry)).flatMap { try? JSONDecoder().decode(OnlineSubtitleLookup.Saved.self, from: $0) }
+check(unstamped?["k"] != nil && unstamped?["k"]?.file == nil && stampedBack?.file.map { $0.same(as: stampAtLookup) } == true,
+      "OpenSubtitles lookup: a kept lookup without a stamp still reads, and a stamp reads back as written")
+// Only the video playing gets its match installed by itself, and not with no downloads left
+// (2026-12-04): arrowing down a folder spent the day's downloads on every video passed.
+let playingVideo = URL(fileURLWithPath: "/v/A.mkv"), selectedVideo = URL(fileURLWithPath: "/v/B.mkv")
+check(OnlineSubtitleLookup.mayInstallByItself(playingVideo, playing: playingVideo, downloadsLeft: nil)
+      && OnlineSubtitleLookup.mayInstallByItself(playingVideo, playing: playingVideo, downloadsLeft: 3)
+      && !OnlineSubtitleLookup.mayInstallByItself(selectedVideo, playing: playingVideo, downloadsLeft: 3)
+      && !OnlineSubtitleLookup.mayInstallByItself(selectedVideo, playing: nil, downloadsLeft: nil)
+      && !OnlineSubtitleLookup.mayInstallByItself(playingVideo, playing: playingVideo, downloadsLeft: 0),
+      "OpenSubtitles lookup: a match installs by itself only for the video playing, while downloads are left")
 for (file, shown) in everyday {
     let got = MediaTitle.parse(fileName: file).displayName
     check(got == shown, "display name: \(file) -> \(got)")
@@ -1234,6 +1705,90 @@ let episode = TVmaze.parseEpisode(Data(tvmazeEpisode.utf8), into: show!.0)
 check(episode.season == 3 && episode.episode == 11 && episode.episodeTitle == "Pine Barrens" && episode.airDate == "2001-05-06" && episode.isEpisode
       && episode.episodeLabel == "Season 3, Episode 11" && episode.episodeImageURL?.absoluteString == "https://m/ep.jpg", "TVmaze episode merged into the show")
 
+// A file with no episode's number is matched on TVmaze by its very name, as on Wikipedia (2026-12-04)
+do {
+    func shows(_ list: [(Int, String, String)]) -> Data {
+        Data(("[" + list.map { #"{"score":0.9,"show":{"id":\#($0.0),"name":"\#($0.1)","premiered":"\#($0.2)"}}"# }.joined(separator: ",") + "]").utf8)
+    }
+    let christmas = MediaTitle.parse(fileName: "Christmas 2019")
+    let likeNames = shows([(1, "Christmas Lights", "2019-12-01"), (2, "A Christmas Carol", "2019-12-22")])
+    let withExact = shows([(1, "Christmas Lights", "2019-12-01"), (3, "Christmas", "2019-11-30")])
+    var episode = christmas
+    episode.season = 1
+    episode.episode = 1
+    let picked = [TVmaze.pickShow(likeNames, wanted: christmas)?.1, TVmaze.pickShow(withExact, wanted: christmas)?.1,
+                  TVmaze.pickShow(likeNames, wanted: episode)?.1, TVmaze.pickShow(shows([(4, "Christmas Lights", "2019-12-01")]), wanted: MediaTitle(title: "Christmas"))?.1]
+    check(christmas.year == 2019 && picked == [nil, 3, 1, nil],
+          "TVmaze: a film's name must be the show's, year or not; an episode's show is matched as before (\(picked))")
+}
+
+// Found details age out (2026-12-04): a month, or three days for an episode the service hadn't listed
+do {
+    let now = Date()
+    func ago(_ days: Double) -> Date { now.addingTimeInterval(-days * 86_400) }
+    var showOnly = MovieDetails(title: "Show", source: "TVmaze")
+    showOnly.season = 1
+    showOnly.episode = 9
+    var listed = showOnly
+    listed.episodeTitle = "Pilot"
+    let film = MovieDetails(title: "Heat", source: "Wikipedia")
+    func stale(_ d: MovieDetails?, _ days: Double, partial: Bool = false) -> Bool {
+        MetadataLookup.isStale(details: d, fetched: ago(days), partial: partial, schema: MetadataLookup.schema, now: now)
+    }
+    let found = [stale(film, 10), stale(film, 31), stale(showOnly, 2), stale(showOnly, 4), stale(listed, 4), stale(nil, 2), stale(nil, 4), stale(film, 0.05, partial: true)]
+    check(found == [false, true, false, true, false, false, true, true],
+          "details asked for again: a film after a month, an unlisted episode after three days, nothing found after three days (\(found))")
+}
+
+// A 200 that isn't the answer asked for is a failure to ask again, not "nothing found" (2026-12-04)
+do {
+    let busy = Data(#"{"error":{"code":"search-too-busy","info":"Too many searches"},"servedby":"mw"}"#.utf8)
+    let none = Data(#"{"batchcomplete":"","query":{"searchinfo":{"totalhits":0},"search":[]}}"#.utf8)
+    check(!Wikipedia.isSearchAnswer(busy) && Wikipedia.isSearchAnswer(none) && Wikipedia.isSearchAnswer(Data(wikiSearch.utf8))
+          && !Wikipedia.isSearchAnswer(Data("<html>".utf8)) && !Wikipedia.isSearchAnswer(Data(#"{"batchcomplete":""}"#.utf8))
+          && MediaWiki.isError(busy) && !MediaWiki.isError(none) && MediaWiki.isError(Data("not json".utf8)),
+          "Wikipedia: an error inside a 200, or an answer of another shape, isn't an empty search")
+    check(TVmaze.isSearchAnswer(Data("[]".utf8)) && !TVmaze.isSearchAnswer(Data(#"{"name":"Not Found","status":404}"#.utf8))
+          && !TVmaze.isSearchAnswer(Data("<html>".utf8)) && TVmaze.isEpisodeAnswer(Data(tvmazeEpisode.utf8))
+          && !TVmaze.isEpisodeAnswer(Data(#"{"name":"Too Many Requests","status":429}"#.utf8)),
+          "TVmaze: only a list is a search's answer, only an episode with its number an episode's")
+}
+
+// The services are told who is asking, and never by an email address (2026-12-04)
+check(MetadataLookup.userAgent == "Driftcast/\(AppVersion.installed) (https://github.com/leechsoftware/driftcast)" && !MetadataLookup.userAgent.contains("@"),
+      "online details: a descriptive User-Agent (\(MetadataLookup.userAgent))")
+
+// A person's own recordings aren't looked up online by their names (2026-12-04)
+do {
+    let dir = URL(fileURLWithPath: "/tmp/harness-privacy", isDirectory: true)
+    let own = ["RPReplay_Final1700000000.mp4", "WhatsApp Video 2024-01-02 at 10.30.15.mp4", "20240102_103015.mp4",
+               "GMT20240102-103015_Recording.mp4", "video_2024-01-02_10-30-15.mp4", "Screen Recording 2024-01-02 at 10.30.15.mov",
+               "2024-01-02 10-30-15.mov", "12345.mov"]
+    let films = ["1917.mkv", "1917.2019.1080p.mkv", "24.S01E01.mkv", "Heat.1995.mkv", "Video Days 2019.mkv", "Movie 43.mkv"]
+    let kept = own.filter { MetadataLookup.looksUpByItself(dir.appendingPathComponent($0)) }
+    let missed = films.filter { !MetadataLookup.looksUpByItself(dir.appendingPathComponent($0)) }
+    check(kept.isEmpty && missed.isEmpty,
+          "recordings of phones, apps and the screen, and names without letters, stay on this Mac; films and shows are looked up (sent: \(kept), not sent: \(missed))")
+    check(own.prefix(5).allSatisfy { MediaTitle.isDeviceRecording(fileName: String($0.dropLast(4))) },
+          "the names phones and apps give recordings are known as such")
+}
+
+// Settings > General > Clear Cached Details and Pictures: the files go, the folders stay (2026-12-04)
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("harness-cache-\(UUID().uuidString)", isDirectory: true)
+    let inner = dir.appendingPathComponent("Metadata", isDirectory: true)
+    try! FileManager.default.createDirectory(at: inner, withIntermediateDirectories: true)
+    try! Data(repeating: 7, count: 5000).write(to: inner.appendingPathComponent("a.json"))
+    try! Data(repeating: 7, count: 3000).write(to: dir.appendingPathComponent("b.img"))
+    let before = MetadataLookup.cacheSize(of: [dir])
+    _ = await_ { await MetadataLookup.shared.clearCache([dir]) }
+    let after = MetadataLookup.cacheSize(of: [dir])
+    check(before >= 8000 && after == 0 && FileManager.default.fileExists(atPath: dir.path)
+          && MetadataLookup.clearableFolders.map(\.lastPathComponent) == ["Metadata", "Artwork", "Posters"],
+          "clearing the cache empties its folders and keeps them (\(before) bytes, then \(after))")
+    try? FileManager.default.removeItem(at: dir)
+}
+
 // The year on a playlist row: a film's own; for an episode the year it was first shown, not
 // the year the show began. No review score there.
 do {
@@ -1274,6 +1829,16 @@ do {
         check(r.download == nil, "update: a download link outside GitHub is not offered")
     } else { check(false, "update: a download link outside GitHub is not offered") }
     check(GitHubReleases.latestURL(repository: "o/r")?.absoluteString == "https://api.github.com/repos/o/r/releases/latest", "update: API address")
+    // A zip and a disk image both attached (2026-12-04): the zip installs, and the browser,
+    // for someone whose copy can't replace itself, gets the disk image.
+    let both = json.replacingOccurrences(of: "{\"name\":\"notes.txt\"",
+                                         with: "{\"name\":\"Driftcast.dmg\",\"browser_download_url\":\"https://github.com/o/r/releases/download/v1.2/Driftcast.dmg\"},{\"name\":\"notes.txt\"")
+    if case .release(let r) = GitHubReleases.parse(data: Data(both.utf8), status: 200) {
+        check(r.download?.lastPathComponent == "Driftcast.zip" && r.diskImage?.lastPathComponent == "Driftcast.dmg" && r.browserDownload == r.diskImage,
+              "update: with a zip and a disk image, the zip installs and the browser gets the disk image")
+    } else { check(false, "update: with a zip and a disk image, the zip installs and the browser gets the disk image") }
+    check(AppRelease(version: "1", page: URL(string: "https://github.com/o/r")!).browserDownload.absoluteString == "https://github.com/o/r",
+          "update: with no file attached the browser gets the release page")
 }
 // MARK: Encoding and backward compatibility
 do {
@@ -1443,6 +2008,22 @@ do {
     check(SubtitleText.decode(bom16, language: nil) == "Hello there", "subtitle text decoded: UTF-16 with a mark")
     check(SubtitleText.decode("Hello there, friend".data(using: .utf16LittleEndian)!, language: nil) == "Hello there, friend", "subtitle text decoded: UTF-16 without a mark")
     check(SubtitleText.decode(Data([0xEF, 0xBB, 0xBF]) + Data("Plain".utf8), language: nil) == "Plain", "subtitle text decoded: UTF-8 mark dropped")
+    // One bad byte after a mark no longer rejects the file: it is read as a file without one
+    // (2026-12-04). And a file that is nearly all UTF-8 is read as UTF-8, the stray byte replaced,
+    // where it all went to Windows-1252 and every accented letter came out as "Ã©".
+    let accented = "Ça va? Très bien, merci. Où est le café? À bientôt, Hélène! Voilà, c'est déjà l'été."
+    let strayByte = Data(accented.utf8) + Data([0x92]) + Data(" Fin.".utf8)
+    check(SubtitleText.decode(strayByte, language: "fr") == accented + "\u{FFFD} Fin.",
+          "subtitle text decoded: nearly all UTF-8 stays UTF-8 (\(SubtitleText.decode(strayByte, language: "fr")?.prefix(12) ?? "nil"))")
+    check(SubtitleText.decode(Data([0xEF, 0xBB, 0xBF]) + strayByte, language: "fr") == accented + "\u{FFFD} Fin.",
+          "subtitle text decoded: a UTF-8 mark and one bad byte")
+    check(SubtitleText.decode(Data([0xEF, 0xBB, 0xBF]) + latin, language: "es") == "¿Qué tal? Añade el café, señor.",
+          "subtitle text decoded: a UTF-8 mark on a Windows-1252 file")
+    let cutShort = Data([0xFF, 0xFE]) + "Hello there".data(using: .utf16LittleEndian)! + Data([0x21])
+    check(SubtitleText.decode(cutShort, language: nil)?.hasPrefix("Hello there") == true,
+          "subtitle text decoded: UTF-16 with a mark and its last byte cut off")
+    check(!SubtitleText.isNearlyUTF8(latin) && !SubtitleText.isNearlyUTF8(encoded("你好，这是字幕编码测试。今天天气很好。", .GB_18030_2000))
+          && SubtitleText.isNearlyUTF8(strayByte), "subtitle text: nearly-UTF-8 is told from a code page")
     let russian = mediaDir.appendingPathComponent("Movie.ru.srt")
     try! encoded("1\n00:00:01,000 --> 00:00:03,000\nПривет, мир\n\n", .windowsCyrillic).write(to: russian)
     let russianCues = try! await_ { try await SubtitleLoader.shared.cues(for: .external(russian), media: mp4) }.get()
@@ -1496,11 +2077,20 @@ do {
     let zipRelease = AppRelease(version: "2", page: URL(string: "https://github.com/o/r")!, download: URL(string: "https://github.com/o/r/releases/download/v2/Driftcast.zip"))
     let dmgRelease = AppRelease(version: "2", page: URL(string: "https://github.com/o/r")!, download: URL(string: "https://github.com/o/r/releases/download/v2/Driftcast.dmg"))
     check(UpdateInstaller.canInstall(zipRelease) && !UpdateInstaller.canInstall(dmgRelease), "update: only a zip installs itself")
+    // Update Now only where this copy can be replaced (2026-12-04); elsewhere Download Update.
+    check(UpdateInstaller.canInstall(zipRelease, replacing: installedCopy)
+          && !UpdateInstaller.canInstall(zipRelease, replacing: URL(fileURLWithPath: "/System/Applications/Calculator.app"))
+          && !UpdateInstaller.canInstall(dmgRelease, replacing: installedCopy), "update: Update Now needs a zip and a copy this user can replace")
+    // Notarized as well as signed (2026-12-04), in a requirement the system can read.
+    var notarizedRequirement: SecRequirement?
+    check(UpdateInstaller.requirement.hasSuffix("and notarized")
+          && SecRequirementCreateWithString(UpdateInstaller.requirement as CFString, [], &notarizedRequirement) == errSecSuccess,
+          "update: the signature requirement asks for notarization and compiles")
     // A real download over HTTP, with progress, to the staging name it would use.
     let directPlan = StreamPlanner.plan(info: try! await_ { try await MediaProbe.shared.probe(mp4) }.get(), file: mp4, profile: apple, settings: hardwareOn, audioIndex: nil, subtitle: nil, options: noOptions)
     let directSession = StreamSession(plan: directPlan, source: mp4, duration: 30, grid: nil, cues: nil)
     MediaServer.shared.register(directSession)
-    let directURL = try! await_ { await MediaServer.shared.url(path: directSession.directPath, host: host) }.get()
+    let directURL = try! await_ { try await MediaServer.shared.url(path: directSession.directPath, host: host) }.get()
     final class Seen: @unchecked Sendable { var last = 0.0 }
     let seen = Seen()
     let got = updateRoot.appendingPathComponent("download.bin")
@@ -1569,6 +2159,23 @@ do {
     check(!segmentFiles().contains(where: { $0.hasSuffix("-00000.m4s") }), "what has been played is deleted (first left: \(oldFile))")
     let back = await_ { try await pacing.segment(2) }
     check((try? back.get())?.isEmpty == false, "going back past that converts it again \((try? back.get()) == nil ? "\(back)" : "")")
+    // A request given up before it is answered (the device hung up, having moved on) starts no
+    // converter (2026-12-04): in a rapid scrub, waits given up started jobs that put out the one
+    // the device was reading from.
+    func jobsWritten() -> Set<String> {
+        Set(((try? FileManager.default.contentsOfDirectory(atPath: pacingDir.path)) ?? []).compactMap { $0.split(separator: "-").first.map(String.init) })
+    }
+    let jobsBefore = jobsWritten()
+    let givenUp = Task { () -> Result<Data, Error> in
+        withUnsafeCurrentTask { $0?.cancel() }
+        do { return .success(try await pacing.segment(longGrid.count - 1)) } catch { return .failure(error) }
+    }
+    let givenUpResult = try? await_ { await givenUp.value }.get()
+    spin(1.5)
+    let newJobs = jobsWritten().subtracting(jobsBefore)
+    var givenUpCanceled = false
+    if case .failure(let e)? = givenUpResult { givenUpCanceled = e is CancellationError }
+    check(givenUpCanceled && newJobs.isEmpty, "a segment request given up before it is answered starts no converter (\(newJobs.sorted()))")
     pacing.stop()
     spin(1.5)
     let leftovers = run(URL(fileURLWithPath: "/usr/bin/pgrep"), ["-f", pacing.id]).trimmingCharacters(in: .whitespacesAndNewlines)

@@ -516,4 +516,58 @@ private final class Box<T> {
         check(rx.sent("STOP", ns: CastNS.receiver).count == 1 && rx.sent("CLOSE").count == 1 && rx.link.closed,
               "Cast disconnect stops the player and closes")
     }
+
+    // Quitting while a connection is made or remade (2026-12-04): what it reaches is stopped
+    // before Driftcast exits, instead of the process cutting it off and leaving the TV on the
+    // player's screen.
+    do {
+        // LAUNCH on its way: its answer is waited for, and the player it started is stopped.
+        let rx = FakeReceiver()
+        rx.holdLaunch = true
+        let (t, _) = makeTarget(rx)
+        _ = start { _ = try await t.prepare() }
+        spin(3) { rx.heldLaunch != nil }
+        t.disconnect()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { rx.heldLaunch?() }
+        let began = Date()
+        CastTarget.finishLeaving(within: 2)
+        let took = Date().timeIntervalSince(began)
+        spin(0.2)
+        check(rx.sent("STOP", ns: CastNS.receiver).first?["sessionId"] as? String == "session-1" && rx.link.closed && took < 1.5,
+              "Cast quit during LAUNCH stops the launched player before exiting (\(String(format: "%.2f", took)) s)")
+    }
+    do {
+        // Connection down: rejoined at once, not after the wait between attempts, to stop it.
+        let rx = FakeReceiver()
+        let (t, _) = makeTarget(rx)
+        _ = run { try await t.load(request()) }
+        rx.link.drop()
+        spin(0.2)
+        t.disconnect()
+        let began = Date()
+        CastTarget.finishLeaving(within: 2)
+        let took = Date().timeIntervalSince(began)
+        spin(0.2)
+        check(rx.sent("STOP", ns: CastNS.receiver).first?["sessionId"] as? String == "session-1" && rx.links.count == 2 && took < 1,
+              "Cast quit while the connection is down rejoins at once and stops the player (\(String(format: "%.2f", took)) s)")
+    }
+    do {
+        // Still opening: nothing was sent, so nothing is waited for.
+        let rx = FakeReceiver()
+        rx.holdReady = true
+        let (t, _) = makeTarget(rx)
+        _ = start { _ = try await t.prepare() }
+        spin(3) { rx.heldReady != nil }
+        t.disconnect()
+        let began = Date()
+        CastTarget.finishLeaving(within: 2)
+        check(Date().timeIntervalSince(began) < 0.3 && rx.sent("LAUNCH").isEmpty, "Cast quit while the connection is still opening doesn't wait")
+        rx.heldReady?()
+        spin(0.5)
+        check(rx.sent("LAUNCH").isEmpty && rx.link.closed, "and the connection, once open, launches nothing and closes")
+    }
+    // Quitting with nothing under way returns at once.
+    let began = Date()
+    CastTarget.finishLeaving(within: 2)
+    check(Date().timeIntervalSince(began) < 0.05, "Cast quit with no connection being made doesn't wait")
 }

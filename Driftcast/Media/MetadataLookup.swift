@@ -28,7 +28,7 @@ actor MetadataLookup {
     /// with no Wikidata entry has no directors' articles) must not bring it back every time.
     /// 3 (1.1.6 build 17): details from a ratings service that is no longer asked are
     /// replaced, so the panel doesn't go on naming it as where they came from.
-    private static let schema = 3
+    static let schema = 3
 
     enum Fetched {
         case data(Data)
@@ -47,11 +47,35 @@ actor MetadataLookup {
         var outcome: Outcome
     }
 
+    /// How soon a lookup's requests are wanted. The selected video's and the playing one's are
+    /// urgent and go before the rest (`waitTurn`): a season's rows, appearing together, used to
+    /// fill the queue ahead of the video the person was looking at (2026-12-04). Shared by
+    /// whoever waits on one lookup, so one that turns out to be wanted urgently is hurried
+    /// along (`hurry`). Only touched on the actor.
+    private final class Urgency: @unchecked Sendable {
+        var isUrgent: Bool
+        /// The lookup this one is waiting for the answer of: a show's search, shared.
+        var waitingOn: Urgency?
+        init(_ urgent: Bool) { isUrgent = urgent }
+    }
+
+    /// The urgency of the lookup a request is made for.
+    @TaskLocal private static var urgency: Urgency?
+
     private var memory: [String: Entry] = [:]
-    private var inFlight: [String: Task<Lookup, Never>] = [:]
+    private var inFlight: [String: (task: Task<Lookup, Never>, urgency: Urgency)] = [:]
     private var artworkMemory: [URL: Data] = [:]
     private var artworkOrder: [URL] = []
     private var nextAllowed: [String: Date] = [:]
+
+    /// A request waiting for its turn at a service (`waitTurn`).
+    private struct Waiter {
+        let urgency: Urgency?
+        let go: CheckedContinuation<Void, Never>
+    }
+    private var waiting: [String: [Waiter]] = [:]
+    /// Services whose waiting requests are being let through (`letThrough`).
+    private var pacing: Set<String> = []
 
     static var isEnabled: Bool { Prefs.bool(Prefs.onlineDetails) }
 
@@ -60,6 +84,9 @@ actor MetadataLookup {
     /// Details that came back without a part of them (`Entry.partial`) are asked for again
     /// after this long.
     private static let partialRetry: TimeInterval = 3600
+    /// Details found are asked for again after this long, for what the services have learned
+    /// since (2026-12-04): before, found was found for good.
+    private static let foundRetry: TimeInterval = 30 * 86_400
 
     /// Smallest gap between requests to one service.
     private static let spacing: [String: TimeInterval] = [
@@ -74,6 +101,13 @@ actor MetadataLookup {
         config.timeoutIntervalForResource = 25
         return URLSession(configuration: config)
     }()
+
+    /// Who is asking, as Wikimedia's policy wants it said: the app, its version and where to
+    /// find out about it, without which a client can be blocked (2026-12-04). Never an email
+    /// address.
+    static var userAgent: String {
+        "Driftcast/\(AppVersion.installed) (https://github.com/\(UpdateConfig.repository))"
+    }
 
     private static func directory(_ name: String, in base: FileManager.SearchPathDirectory) -> URL {
         let dir = FileManager.default.urls(for: base, in: .userDomainMask)[0]
@@ -99,21 +133,34 @@ actor MetadataLookup {
 
     /// Whether a file is looked up online by itself, as its row appears, it is selected or it
     /// starts to play. Not a sound file ("Yesterday.mp3" was given a film's poster and plot),
-    /// nor a video a camera, a phone or the screen recorder named ("IMG_2019.MOV",
-    /// "Screen Recording …"): their names say nothing a film database knows, and sending them
-    /// sends a person's own recordings out. A title corrected by hand (Search by Title…, in
-    /// the app until 1.1.5 build 15) is still looked up.
+    /// nor a video a camera, a phone, the screen recorder or a messaging app named
+    /// ("IMG_2019.MOV", "Screen Recording …", "WhatsApp Video …"): their names say nothing a
+    /// film database knows, and sending them sends a person's own recordings out. A title
+    /// corrected by hand (Search by Title…, in the app until 1.1.5 build 15) is still looked up.
+    ///
+    /// Since 2026-12-04 not a name without a letter in it either ("20240102_103015", "0001
+    /// 0002"), a date, a time or a counter, unless it is a release name's number: a year
+    /// follows ("1917.2019.1080p"), it is an episode's show ("24.S01E01"), or it is one number
+    /// of up to four digits ("1917", "300"), which says nothing about anyone. Nor a name that
+    /// is only an episode's number ("S01E01 - Pilot") in a folder that doesn't name its show.
     static func looksUpByItself(_ url: URL) -> Bool {
         if TitleOverrides.title(for: url) != nil { return true }
         if audioExtensions.contains(url.pathExtension.lowercased()) { return false }
-        return !MediaTitle.isDeviceRecording(fileName: url.deletingPathExtension().lastPathComponent)
+        let name = url.deletingPathExtension().lastPathComponent
+        if MediaTitle.isDeviceRecording(fileName: name) { return false }
+        let title = MediaTitle.parse(url: url)
+        if !title.title.contains(where: \.isLetter), title.year == nil, !title.isEpisode,
+           !(title.title.count <= 4 && title.title.allSatisfy(\.isNumber)) { return false }
+        if MediaTitle.startsWithEpisode(fileName: name), !title.isEpisode { return false }
+        return true
     }
 
     // MARK: Titles
 
-    /// What the file is about: the title the person corrected by hand, else what the file name says.
+    /// What the file is about: the title the person corrected by hand, else what the file name
+    /// (and for an episode named by its number alone, its folder) says.
     func title(for url: URL) -> MediaTitle {
-        TitleOverrides.title(for: url) ?? MediaTitle.parse(fileName: url.deletingPathExtension().lastPathComponent)
+        TitleOverrides.title(for: url) ?? MediaTitle.parse(url: url)
     }
 
     /// Remembers a corrected title for a file (nil goes back to the file name).
@@ -133,24 +180,30 @@ actor MetadataLookup {
 
     /// Details for a file. `refresh` asks the services again even when an answer is cached
     /// (a Refresh the person chose), and for a file that isn't looked up by itself too.
-    func details(for url: URL, refresh: Bool = false) async -> MovieDetails? {
+    /// `urgent` is for the video selected or playing, whose requests go before the rows'
+    /// (`Urgency`); a refresh is urgent too.
+    func details(for url: URL, refresh: Bool = false, urgent: Bool = false) async -> MovieDetails? {
         guard refresh || Self.looksUpByItself(url) else { return nil }
-        return await details(for: title(for: url), refresh: refresh)
+        return await details(for: title(for: url), refresh: refresh, urgent: urgent)
     }
 
     /// Details for a title, from the cache or the services. `refresh` asks again even when an
     /// answer is cached.
-    func details(for title: MediaTitle, refresh: Bool = false) async -> MovieDetails? {
+    func details(for title: MediaTitle, refresh: Bool = false, urgent: Bool = false) async -> MovieDetails? {
         let key = Self.key(title)
         let cached = entry(for: key)
         if !refresh, let cached, !isStale(cached) { return cached.details }
         guard Self.isEnabled else { return cached?.details }
         if let running = inFlight[key] {
-            if case .found(let d, _) = await running.value.outcome { return d }
+            if urgent || refresh { hurry(running.urgency) }
+            if case .found(let d, _) = await running.task.value.outcome { return d }
             return cached?.details
         }
-        let task = Task { await self.lookup(title) }
-        inFlight[key] = task
+        // Asked again by the person: the show is searched for again too.
+        if refresh { forgetShow(title) }
+        let urgency = Urgency(urgent || refresh)
+        let task = Task { await Self.$urgency.withValue(urgency) { await self.lookup(title) } }
+        inFlight[key] = (task, urgency)
         let result = await task.value
         inFlight[key] = nil
         func made(_ details: MovieDetails?, partial: Bool) -> Entry {
@@ -176,15 +229,27 @@ actor MetadataLookup {
     }
 
     /// Whether a cached answer is to be asked for again: nothing was found a while ago, a part
-    /// was missing an hour ago, or it was found before the details held what they hold now.
+    /// was missing an hour ago, it was found before the details held what they hold now, or it
+    /// was found a month ago (three days ago for an episode the service didn't list yet).
     private func isStale(_ e: Entry) -> Bool {
-        let age = Date().timeIntervalSince(e.fetched)
+        Self.isStale(details: e.details, fetched: e.fetched, partial: e.partial == true, schema: e.schema)
+    }
+
+    static func isStale(details: MovieDetails?, fetched: Date, partial: Bool, schema: Int?, now: Date = Date()) -> Bool {
+        let age = now.timeIntervalSince(fetched)
         // Found before the details held what they hold now: once more (`schema`). Asked by
         // whether a field was empty, a film with no Wikidata entry, which never has its
         // directors' articles, was asked for again every minute it was on show.
-        if e.details != nil, (e.schema ?? 1) < Self.schema { return true }
-        if e.details == nil, age >= Self.retryAfter { return true }
-        return e.partial == true && age >= Self.partialRetry
+        if details != nil, (schema ?? 1) < Self.schema { return true }
+        if details == nil, age >= Self.retryAfter { return true }
+        if let details {
+            // Found ages out too (2026-12-04): an episode TVmaze hadn't listed yet (a 404) was
+            // kept as the show alone for good. Its own name and date are asked for again after
+            // three days; anything found, after a month.
+            if age >= Self.foundRetry { return true }
+            if details.isEpisode, (details.episodeTitle ?? "").isEmpty, details.airDate == nil, age >= Self.retryAfter { return true }
+        }
+        return partial && age >= Self.partialRetry
     }
 
     private func entry(for key: String) -> Entry? {
@@ -235,7 +300,10 @@ actor MetadataLookup {
                 if d.directors.isEmpty { d.directors = w.directors }
                 if d.writers.isEmpty { d.writers = w.writers }
             }
-            return .found(d, partial: partial || fromWikipedia?.partial == true)
+            // Wikipedia that couldn't be asked (a timeout, a busy service) makes what TVmaze
+            // found a partial answer, asked for again later (2026-12-04): for a film, TVmaze's
+            // show of a like name was kept as its details for good.
+            return .found(d, partial: partial || failed || fromWikipedia?.partial == true)
         case .failed:
             // What Wikipedia found stands for now, and TVmaze is asked again later.
             return fromWikipedia.map { .found($0.details, partial: true) } ?? .failed
@@ -255,7 +323,11 @@ actor MetadataLookup {
         switch await fetch(searchURL) {
         case .failed: return .failed
         case .notFound: return .none
-        case .data(let data): pages = Wikipedia.pickPages(data, wanted: t)
+        case .data(let data):
+            // An answer that isn't a search's ("search too busy" comes as 200 with an error in
+            // it) is a failure, asked again soon, not "no such film" for three days (2026-12-04).
+            guard Wikipedia.isSearchAnswer(data) else { return .failed }
+            pages = Wikipedia.pickPages(data, wanted: t)
         }
         // The best by name first; when its article turns out not to fit (another year), the next.
         // Only the first was tried, and "Face Off (American TV series)", from 2011, scored above
@@ -291,11 +363,11 @@ actor MetadataLookup {
                 let ids = claims.labelIDs
                 if !ids.isEmpty, let labelsURL = Wikidata.labelsURL(ids) {
                     switch await fetch(labelsURL) {
-                    case .data(let labelData):
+                    case .data(let labelData) where !MediaWiki.isError(labelData):
                         labels = Wikidata.parseLabels(labelData)
                         articles = Wikidata.parseArticles(labelData)
                     case .notFound: break
-                    case .failed: partial = true
+                    case .data, .failed: partial = true
                     }
                 }
                 details = Wikidata.apply(claims, labels: labels, articles: articles, to: details)
@@ -325,12 +397,60 @@ actor MetadataLookup {
         }
     }
 
+    /// Shows found, by `showKey`, and when. Kept in memory a while: a season's episodes all
+    /// ask for the one show, and each made its own search before (2026-12-04), twenty
+    /// identical requests for twenty rows, 0.6 seconds apart.
+    private var shows: [String: (found: ShowFound, at: Date)] = [:]
+    private var showsInFlight: [String: (task: Task<ShowFound, Never>, urgency: Urgency)] = [:]
+    private static let showKeptFor: TimeInterval = 3600
+
+    /// A show's search is the same for every episode: by its name, year and country, and the
+    /// way it is matched.
+    private static func showKey(_ t: MediaTitle, exactOnly: Bool) -> String {
+        "\(TitleMatch.normalize(t.title))|\(t.year ?? 0)|\(t.country ?? "")|\(exactOnly)|\(t.isEpisode)"
+    }
+
+    private func forgetShow(_ t: MediaTitle) {
+        let names = [t.title, t.writtenTitle].compactMap { $0.map { TitleMatch.normalize($0) + "|" } }
+        shows = shows.filter { key, _ in !names.contains { key.hasPrefix($0) } }
+    }
+
     private func tvmazeShow(_ t: MediaTitle, exactOnly: Bool) async -> ShowFound {
+        let key = Self.showKey(t, exactOnly: exactOnly)
+        if let known = shows[key], Date().timeIntervalSince(known.at) < Self.showKeptFor { return known.found }
+        let mine = Self.urgency
+        if let running = showsInFlight[key] {
+            if mine?.isUrgent == true { hurry(running.urgency) }
+            mine?.waitingOn = running.urgency
+            let found = await running.task.value
+            mine?.waitingOn = nil
+            return found
+        }
+        let urgency = Urgency(mine?.isUrgent ?? false)
+        let task = Task { await Self.$urgency.withValue(urgency) { await self.searchShow(t, exactOnly: exactOnly) } }
+        showsInFlight[key] = (task, urgency)
+        mine?.waitingOn = urgency
+        let found = await task.value
+        mine?.waitingOn = nil
+        showsInFlight[key] = nil
+        // A search that failed is made again next time. Those kept their while go.
+        if case .failed = found {} else {
+            let now = Date()
+            shows = shows.filter { now.timeIntervalSince($0.value.at) < Self.showKeptFor }
+            shows[key] = (found, now)
+        }
+        return found
+    }
+
+    private func searchShow(_ t: MediaTitle, exactOnly: Bool) async -> ShowFound {
         guard let url = TVmaze.searchURL(t.title) else { return .none }
         switch await fetch(url) {
         case .failed: return .failed
         case .notFound: return .none
         case .data(let data):
+            // Not a list of shows (an error, a page cut short): asked again, not "no such
+            // show" for three days (2026-12-04).
+            guard TVmaze.isSearchAnswer(data) else { return .failed }
             guard let (show, id) = TVmaze.pickShow(data, wanted: t, exactOnly: exactOnly) else { return .none }
             return .show(show, id: id)
         }
@@ -370,9 +490,12 @@ actor MetadataLookup {
     /// don't ask the same questions at once the first time a title is shown (the second finds
     /// the first's answers kept).
     func moreDetails(for details: MovieDetails) async -> (link: URL?, show: String?, episode: String?) {
-        let link = await moreDetailsLink(for: details)
-        let words = await wikipediaLeads(for: details)
-        return (link, words.show, words.episode)
+        // Asked for the selected video alone, so urgent (`Urgency`).
+        await Self.$urgency.withValue(Urgency(true)) {
+            let link = await moreDetailsLink(for: details)
+            let words = await wikipediaLeads(for: details)
+            return (link, words.show, words.episode)
+        }
     }
 
     /// An article's opening paragraph, from its summary; kept in memory and on disk.
@@ -403,9 +526,10 @@ actor MetadataLookup {
         guard let imdb else { return nil }
         return await remembered("wikipedia-imdb|\(imdb)") {
             guard let searchURL = Wikidata.imdbSearchURL(imdb) else { return .some(nil) }
-            guard case .data(let found) = await self.fetch(searchURL) else { return nil }
+            guard case .data(let found) = await self.fetch(searchURL), !MediaWiki.isError(found) else { return nil }
             guard let qid = Wikidata.firstItem(found) else { return .some(nil) }
-            guard let linksURL = Wikidata.enwikiURL(qid), case .data(let links) = await self.fetch(linksURL) else { return nil }
+            guard let linksURL = Wikidata.enwikiURL(qid), case .data(let links) = await self.fetch(linksURL),
+                  !MediaWiki.isError(links) else { return nil }
             return .some(Wikidata.enwikiArticle(links, qid: qid))
         }
     }
@@ -425,7 +549,7 @@ actor MetadataLookup {
         let episode = TitleMatch.normalize(name), series = TitleMatch.normalize(show)
         return await remembered("wikipedia-episode|\(series)|\(season)|\(number)|\(episode)") {
             guard let url = Wikipedia.candidatesURL("\"\(name)\" \(show)") else { return .some(nil) }
-            guard case .data(let data) = await self.fetch(url) else { return nil }
+            guard case .data(let data) = await self.fetch(url), !MediaWiki.isError(data) else { return nil }
             return .some(Wikipedia.episodeArticle(data, named: episode, show: series, season: season, episode: number))
         }
     }
@@ -494,9 +618,10 @@ actor MetadataLookup {
         }
         let partial: Bool
         switch await fetch(episodeURL) {
-        case .data(let episodeData): return .found(TVmaze.parseEpisode(episodeData, into: show), partial: false)
+        case .data(let episodeData) where TVmaze.isEpisodeAnswer(episodeData):
+            return .found(TVmaze.parseEpisode(episodeData, into: show), partial: false)
         case .notFound: partial = false
-        case .failed: partial = true
+        case .data, .failed: partial = true
         }
         var withNumbers = show
         withNumbers.season = t.season
@@ -514,20 +639,59 @@ actor MetadataLookup {
 
     /// One request, paced per service: the status and the body, or nil when no answer came.
     private func fetchResponse(_ url: URL, accept: String = "application/json") async -> (Int, Data)? {
-        let host = url.host ?? ""
-        let gap = Self.spacing[host] ?? 0.5
-        let now = Date()
-        let slot = max(now, (nextAllowed[host] ?? .distantPast))
-        nextAllowed[host] = slot.addingTimeInterval(gap)
-        let wait = slot.timeIntervalSince(now)
-        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
-
+        await waitTurn(url.host ?? "")
         var request = URLRequest(url: url)
-        request.setValue("Driftcast/\(AppVersion.installed) (macOS)", forHTTPHeaderField: "User-Agent")
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(accept, forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await Self.session.data(for: request),
               let http = response as? HTTPURLResponse else { return nil }
         return (http.statusCode, data)
+    }
+
+    // MARK: Taking turns
+
+    /// Waits until a request to `host` may go: no sooner than `spacing` after the one before.
+    /// The urgent go first (`Urgency`), then the rest in the order they came (2026-12-04).
+    /// Until then each request was given its time as it came, and the selected video's waited
+    /// behind every row that had asked before it.
+    private func waitTurn(_ host: String) async {
+        let now = Date()
+        if waiting[host, default: []].isEmpty, (nextAllowed[host] ?? .distantPast) <= now {
+            nextAllowed[host] = now.addingTimeInterval(Self.spacing[host] ?? 0.5)
+            return
+        }
+        let urgency = Self.urgency
+        await withCheckedContinuation { (go: CheckedContinuation<Void, Never>) in
+            waiting[host, default: []].append(Waiter(urgency: urgency, go: go))
+            if pacing.insert(host).inserted { Task { await self.letThrough(host) } }
+        }
+    }
+
+    /// Lets the requests waiting for `host` go, one each `spacing`, the urgent first.
+    private func letThrough(_ host: String) async {
+        while true {
+            let wait = (nextAllowed[host] ?? .distantPast).timeIntervalSinceNow
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+            guard var queue = waiting[host], !queue.isEmpty else {
+                pacing.remove(host)
+                return
+            }
+            let next = queue.remove(at: queue.firstIndex { $0.urgency?.isUrgent == true } ?? 0)
+            waiting[host] = queue
+            nextAllowed[host] = Date().addingTimeInterval(Self.spacing[host] ?? 0.5)
+            next.go.resume()
+        }
+    }
+
+    /// A lookup is wanted urgently after all (the row's video was selected): its requests still
+    /// waiting go first, and so do those of the show's search it waits on.
+    private func hurry(_ urgency: Urgency?) {
+        var next = urgency
+        for _ in 0..<4 {
+            guard let u = next else { return }
+            u.isUrgent = true
+            next = u.waitingOn
+        }
     }
 
     // MARK: Artwork
@@ -552,12 +716,60 @@ actor MetadataLookup {
         if artworkOrder.count > 60 { artworkMemory[artworkOrder.removeFirst()] = nil }
     }
 
+    // MARK: Clearing
+
+    /// What Settings > General's Clear Cached Details and Pictures empties (2026-12-04), all
+    /// of it found or made again when wanted: the details found online with Wikipedia's words
+    /// and links (Metadata), the posters and stills downloaded (Artwork), and the frames taken
+    /// from the videos for their rows (Posters, `Thumbnailer`'s). Not the keyframes beside them
+    /// (Keyframes), which a video's next start would wait to read again, nor the text read
+    /// from picture subtitles (Application Support/Driftcast/OCR), minutes of work for each.
+    /// The library, subtitle files and the subtitles downloaded are elsewhere and untouched.
+    nonisolated static var clearableFolders: [URL] {
+        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Driftcast", isDirectory: true)
+        return ["Metadata", "Artwork", "Posters"].map { caches.appendingPathComponent($0, isDirectory: true) }
+    }
+
+    /// How much the folders hold, in bytes on disk. Reads every file's size: off the main thread.
+    nonisolated static func cacheSize(of folders: [URL] = clearableFolders) -> Int64 {
+        let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey]
+        var total: Int64 = 0
+        for folder in folders {
+            guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: keys) else { continue }
+            for case let file as URL in files {
+                guard let values = try? file.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+                total += Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
+            }
+        }
+        return total
+    }
+
+    /// Empties the folders and forgets what is held in memory, so that details are looked up
+    /// again as they are wanted. The files go and the folders stay: a poster being saved as
+    /// this runs is written all the same. A lookup under way still lands its answer.
+    func clearCache(_ folders: [URL] = MetadataLookup.clearableFolders) {
+        memory = [:]
+        artworkMemory = [:]
+        artworkOrder = []
+        wikipediaLinks = [:]
+        leads = [:]
+        shows = [:]
+        let fm = FileManager.default
+        for folder in folders {
+            for file in (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] {
+                try? fm.removeItem(at: file)
+            }
+        }
+    }
+
     // MARK: With a deadline
 
-    /// `details(for:)` that gives up waiting after `seconds`, for a video that is about to play.
-    /// The lookup itself carries on and lands in the cache for the playlist row and next time.
+    /// `details(for:)` that gives up waiting after `seconds`, for a video that is about to play,
+    /// and so urgent. The lookup itself carries on and lands in the cache for the playlist row
+    /// and next time.
     nonisolated func details(for url: URL, within seconds: Double) async -> MovieDetails? {
-        await Deadline.first(within: seconds) { await self.details(for: url) }
+        await Deadline.first(within: seconds) { await self.details(for: url, urgent: true) }
     }
 
     /// `artwork(_:)` that gives up waiting after `seconds`; the download carries on regardless.
@@ -638,6 +850,17 @@ enum TitleMatch {
     }
 }
 
+/// Wikipedia's and Wikidata's api.php (MediaWiki) answer some trouble, "search too busy"
+/// among it, with HTTP 200 and an "error" object where the answer would be. Such an answer,
+/// or one that isn't JSON at all, is a failure to ask about again, not "nothing found"
+/// (2026-12-04).
+enum MediaWiki {
+    static func isError(_ data: Data) -> Bool {
+        guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return true }
+        return root["error"] != nil
+    }
+}
+
 /// Wikipedia: the article about a film gives its poster and lead paragraph, and names the
 /// Wikidata entry that holds the facts. No key is needed; the text is CC BY-SA, so the details
 /// panel links back to the article.
@@ -681,6 +904,13 @@ enum Wikipedia {
 
     /// The search result that is the wanted title, as a page title, or nil.
     static func pickPage(_ data: Data, wanted: MediaTitle) -> String? { pickPages(data, wanted: wanted).first }
+
+    /// Whether a search (`searchURL`) was answered: a list of results, empty or not, and no
+    /// error. `pickPages` reads anything else as no results.
+    static func isSearchAnswer(_ data: Data) -> Bool {
+        guard !MediaWiki.isError(data), let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        return (root["query"] as? [String: Any])?["search"] is [Any]
+    }
 
     /// The search results that are the wanted title by name, best first (the service's order
     /// settles a tie), as page titles.
@@ -996,21 +1226,39 @@ enum TVmaze {
     /// country to go by, the name that fits best and, among shows of one name, the one first
     /// shown in that year (a year more or less is allowed) or made in that country; the
     /// service's order settles a tie. Without, the first answer when it fits. With
-    /// `exactOnly`, only the very name counts.
+    /// `exactOnly`, and for a title that isn't an episode (2026-12-04), only the very name counts.
     static func pickShow(_ data: Data, wanted: MediaTitle, exactOnly: Bool = false) -> (MovieDetails, Int)? {
         guard let results = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return nil }
         return pick(results.compactMap { $0["show"] as? [String: Any] }, wanted: wanted, exactOnly: exactOnly)
+    }
+
+    /// Whether a search (`searchURL`) was answered: a list, empty or not. TVmaze's errors are
+    /// an object; `pickShow` reads anything but a list as no show.
+    static func isSearchAnswer(_ data: Data) -> Bool {
+        (try? JSONSerialization.jsonObject(with: data)) is [Any]
+    }
+
+    /// Whether `episodeURL` was answered with an episode: an object with its number.
+    static func isEpisodeAnswer(_ data: Data) -> Bool {
+        ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["number"] != nil
     }
 
     /// TVmaze's code for the countries `MediaTitle.country` reads from file names.
     private static let countryCodes = ["US": "US", "UK": "GB", "AU": "AU"]
 
     private static func pick(_ shows: [[String: Any]], wanted: MediaTitle, exactOnly: Bool) -> (MovieDetails, Int)? {
+        // A file with no episode's number is a film more often than a show, and only a show of
+        // its very name counts, as with Wikipedia's articles (2026-12-04): "Christmas 2019.mp4"
+        // was given whichever "Christmas …" show began within a year of 2019, the year lifting
+        // a name that only began the same to a full score. An episode's show is matched as
+        // before.
+        let exact = exactOnly || !wanted.isEpisode
         // With no year or country to choose by, the first answer or none, as before.
-        let choosing = exactOnly || wanted.year != nil || wanted.country != nil
+        let choosing = exact || wanted.year != nil || wanted.country != nil
         var best: (show: [String: Any], score: Int)?
         for show in choosing ? shows : Array(shows.prefix(1)) {
             guard let name = show["name"] as? String else { continue }
+            if exact, TitleMatch.normalize(name) != TitleMatch.normalize(wanted.title) { continue }
             // An episode's name has a year only when the file gave its show one (the year it
             // was first shown); otherwise the premiere year is held against nothing.
             var score = TitleMatch.score(candidate: name, year: premiered(show), wanted: wanted)

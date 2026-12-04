@@ -137,6 +137,22 @@ enum WatchedList {
         }
     }
 
+    /// Settings > General > Clear… (2026-12-04): the list is emptied, and with it the copies
+    /// kept beside it of lists that couldn't all be read and of 1.1.1's, which hold viewings
+    /// too. 1.1.1's list in the Movies folder is taken in first, so that it can't bring them
+    /// back later. Failures go to the error log.
+    static func clear(in folder: URL = folder) {
+        queue.sync {
+            if folder == Self.folder { settle() }
+            let fm = FileManager.default
+            let kept = ["watched-videos (from Movies).json", "watched-videos (from Movies).txt",
+                        "watched-videos (from Movies, unreadable).json"].map { folder.appendingPathComponent($0) }
+            for file in [jsonURL(in: folder), unreadableURL(in: folder)] + kept where fm.fileExists(atPath: file.path) {
+                do { try fm.removeItem(at: file) } catch { ErrorLog.record("Watched list", "clearing it", error: error) }
+            }
+        }
+    }
+
     // MARK: The two forms
 
     /// JSON written by hand so the keys keep their order: filename, title, played, and the

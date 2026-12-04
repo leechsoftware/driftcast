@@ -39,6 +39,9 @@ struct VobSub {
             logger.debug("Found empty VobSub buffer, skipping track")
             return
         }
+        // Every line of an index can point at the same large picture, each decoded afresh and kept:
+        // past the limits the reading stops with what it has (2026-12-04).
+        var decodedBytes = 0
         for index in idx.offsets.indices {
             if Task.isCancelled {
                 throw CancellationError()
@@ -61,6 +64,13 @@ struct VobSub {
                     offset: offset,
                     nextOffset: nextOffset,
                     idxPalette: idx.palette).subtitle
+                let size = subtitle.imageData?.count ?? 0
+                guard subtitles.count < PictureLimits.trackPictures,
+                      decodedBytes + size <= PictureLimits.trackBytes else {
+                    logger.warning("Stopping at VobSub picture \(index + 1): more pictures than any real track holds")
+                    break
+                }
+                decodedBytes += size
                 subtitles.append(subtitle)
             } catch let error as macSubtitleOCRError {
                 logger.warning("Skipping VobSub picture \(index + 1): \(String(describing: error))")

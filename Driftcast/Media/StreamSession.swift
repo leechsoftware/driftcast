@@ -451,9 +451,15 @@ final class StreamSession: @unchecked Sendable {
     }
 
     /// Where the device should start for a wanted file position: at the card when there is one.
+    /// For a card part-way in, a little into it, not its first instant (2026-12-04): the player
+    /// starts at the keyframe at or before the place it is given (`AVPlayerTarget.load`), and the
+    /// card's start in the playlist, whose lengths are rounded to the millisecond, can fall a hair
+    /// after the place worked out here, which would start the film a few seconds before its card.
+    /// The card has one keyframe, at its start, so it still plays from the beginning.
     func deviceStartTime(forFileTime fileTime: Double) -> Double {
         guard let grid, let intro else { return fileTime }
-        return grid.start(of: intro.atSegment)
+        let at = grid.start(of: intro.atSegment)
+        return intro.atSegment > 0 ? at + min(1, intro.duration / 3) : at
     }
 
     var deviceDuration: Double { duration + (intro?.duration ?? 0) }
@@ -557,11 +563,20 @@ final class StreamSession: @unchecked Sendable {
         return jobs.first { $0.willReach(n, in: grid, lookahead: Self.lookahead) }
     }
 
+    /// A job started for a device's request, unless the request was given up first: the device
+    /// hung up, having moved on (2026-12-04). In a rapid scrub of a conversion, waits that had
+    /// been given up started jobs of their own, and each new one put out the least recently used
+    /// (`spawn`), which could be the one the device was reading from, over and over.
+    private func spawn(forRequest segment: Int) throws -> TranscodeJob {
+        try Task.checkCancellation()
+        return spawn(at: segment)
+    }
+
     /// Segment `n`, rebased onto the stream's timeline. Waits for ffmpeg; starts a job if none
     /// will reach it soon.
     func segment(_ n: Int) async throws -> Data {
         guard let grid, n >= 0, n < grid.count else { throw FFmpegError.failed("No such segment") }
-        var job = jobFor(n) ?? spawn(at: n)
+        var job = try jobFor(n) ?? spawn(forRequest: n)
         job.lastRequest = Date()
         job.lastRequestedSegment = n
         var restarts = 0
@@ -574,8 +589,9 @@ final class StreamSession: @unchecked Sendable {
             }
             if job.hasExited {
                 if job.producedCount() == 0 {
+                    try Task.checkCancellation()
                     if stepDownRoute() {
-                        job = spawn(at: n)
+                        job = try spawn(forRequest: n)
                         job.lastRequestedSegment = n
                         continue
                     }
@@ -590,8 +606,9 @@ final class StreamSession: @unchecked Sendable {
                         let msg = job.lastError
                         throw FFmpegError.failed(msg.isEmpty ? "The converter stopped unexpectedly." : "The converter failed: \(msg)")
                     }
+                    try Task.checkCancellation()
                     forget(job)
-                    job = spawn(at: startForRetry(of: n, after: job, in: grid, restarts: restarts))
+                    job = try spawn(forRequest: startForRetry(of: n, after: job, in: grid, restarts: restarts))
                     job.lastRequestedSegment = n
                     continue
                 }
@@ -600,8 +617,9 @@ final class StreamSession: @unchecked Sendable {
                 // write n. Waiting for it ended only at the two-minute deadline.
                 restarts += 1
                 if restarts > 3 { throw FFmpegError.failed("The converter couldn't start at this point of the video.") }
+                try Task.checkCancellation()
                 forget(job)
-                job = spawn(at: startForRetry(of: n, after: job, in: grid, restarts: restarts))
+                job = try spawn(forRequest: startForRetry(of: n, after: job, in: grid, restarts: restarts))
                 job.lastRequestedSegment = n
                 continue
             }

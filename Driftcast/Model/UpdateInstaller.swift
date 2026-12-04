@@ -20,7 +20,7 @@ enum UpdateInstaller {
             case .download(let why): return "The update couldn't be downloaded (\(why))."
             case .badArchive: return "The downloaded update couldn't be opened."
             case .wrongApp: return "The downloaded file isn't Driftcast."
-            case .notSigned: return "The downloaded update isn't signed by Leech Software, so it wasn't installed."
+            case .notSigned: return "The downloaded update isn't signed by Leech Software and notarized by Apple, so it wasn't installed."
             case .notNewer: return "The downloaded update isn't newer than this copy."
             case .needsNewerMac(let version): return "This update needs macOS \(version) or later."
             case .cantReplace: return "Driftcast can't replace itself where it is now. Move it to your Applications folder and try again, or download the update yourself."
@@ -30,11 +30,18 @@ enum UpdateInstaller {
 
     /// A Developer ID signature from this team on this app, and nothing else. Apple's chain of
     /// trust is what makes this meaningful: a file swapped in on the way here can't satisfy it.
+    ///
+    /// And notarized (2026-12-04), as Gatekeeper asks of an app opened the first time: a copy
+    /// signed with a stolen or misused certificate but never shown to Apple is refused too.
+    /// Releases are notarized and the ticket stapled to the app (Scripts/make-release.sh), so
+    /// this is answered from the download itself, offline. No revocation check is asked for
+    /// (kSecCSEnforceRevocationChecks), which would need the network.
     static let requirement = """
     identifier "com.leechsoftware.driftcast" and anchor apple generic \
     and certificate 1[field.1.2.840.113635.100.6.2.6] exists \
     and certificate leaf[field.1.2.840.113635.100.6.1.13] exists \
-    and certificate leaf[subject.OU] = "CBAE6JXBHC"
+    and certificate leaf[subject.OU] = "CBAE6JXBHC" \
+    and notarized
     """
 
     /// A new copy that has passed every check and is ready to be swapped in.
@@ -47,6 +54,15 @@ enum UpdateInstaller {
     /// Only a zip can be installed in place; anything else goes to the browser.
     static func canInstall(_ release: AppRelease) -> Bool {
         release.download?.pathExtension.lowercased() == "zip"
+    }
+
+    /// Whether Update Now can work: a zip to install, and a copy at `app` that this user can
+    /// replace (2026-12-04). Asked when the dialog opens. Before, only the zip was looked at,
+    /// and a standard user with Driftcast in /Applications was offered Update Now, which then
+    /// failed telling them to move it to the Applications folder, where it already was. They
+    /// are offered Download Update instead.
+    static func canInstall(_ release: AppRelease, replacing app: URL) -> Bool {
+        canInstall(release) && (try? checkReplaceable(app)) != nil
     }
 
     /// Throws unless the app at `app` can be replaced: it can't when macOS is running it from a
@@ -248,8 +264,10 @@ enum UpdateInstaller {
         var app: String
         var page: URL
         var download: URL?
+        /// Added 2026-12-04; a record kept by an earlier version has none.
+        var diskImage: URL?
 
-        var release: AppRelease { AppRelease(version: version, page: page, download: download) }
+        var release: AppRelease { AppRelease(version: version, page: page, download: download, diskImage: diskImage) }
     }
 
     enum AfterSwap: Equatable {

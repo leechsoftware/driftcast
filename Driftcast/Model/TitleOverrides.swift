@@ -77,6 +77,28 @@ enum TitleOverrides {
         }
     }
 
+    /// Delete File (2026-12-04): what was said about files that are gone, so that a file put
+    /// at the same path later isn't shown by the deleted one's name.
+    static func forget(paths: Set<String>) {
+        lock.lock(); defer { lock.unlock() }
+        load()
+        forget { paths.contains($0) }
+    }
+
+    /// Only with the lock held.
+    private static func forget(where gone: (String) -> Bool) {
+        let keptTitles = titles.filter { !gone($0.key) }
+        if keptTitles.count != titles.count {
+            titles = keptTitles
+            write(titles, to: file, unread: &titlesUnread, what: "Names")
+        }
+        let keptNames = names.filter { !gone($0.key) }
+        if keptNames.count != names.count {
+            names = keptNames
+            write(names, to: namesFile, unread: &namesUnread, what: "Names")
+        }
+    }
+
     /// What was typed, as a name to keep: without the spaces around it and on one line. Nil
     /// when nothing was typed, or when it is the name the video is shown by anyway (`shown`),
     /// so that opening the text box and pressing Return doesn't pin today's name to the file.

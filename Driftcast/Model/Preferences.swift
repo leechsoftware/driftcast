@@ -34,6 +34,8 @@ enum Prefs {
     /// panel section), and the other subtitle settings are grayed out.
     static let hideSubtitleNotices = "hideSubtitleNotices"
     static let subtitleScale = "subtitleScale"
+    /// How a Chromecast draws subtitles: a `CastSubtitleStyle` raw value (2026-12-04).
+    static let castSubtitleStyle = "castSubtitleStyle"
     static let openSubtitlesKey = "openSubtitlesAPIKey"
     /// "Resume videos where you left off": read by nothing since 2026-12-02, when the switch was
     /// taken out and resuming became always on; kept so the key is known.
@@ -55,6 +57,14 @@ enum Prefs {
     static let settingsTab = "settingsTab"
     /// Whether each video played is added to the list kept in the app's data folder (WatchedList).
     static let watchedList = "keepWatchedList"
+    /// The Chromecast picked last (its id), put back when Driftcast next finds it; empty for
+    /// this Mac or AirPlay (2026-12-04).
+    static let lastCastDevice = "lastCastDevice"
+    /// The audio delay, downmix and volume booster for each screen (`screenKey`), as JSON, so
+    /// Bluetooth speakers' delay isn't set again at every launch (2026-12-04).
+    static let audioAdjustments = "audioAdjustmentsByScreen"
+    /// Playback > Repeat Playlist: after the last video, the first plays again (2026-12-04).
+    static let repeatPlaylist = "repeatPlaylist"
 
     static func register() {
         // The language macOS runs in, for the caption and audio defaults. Not Locale.current: the
@@ -84,6 +94,7 @@ enum Prefs {
             autoInstallSubtitles: true,
             hideSubtitleNotices: false,
             subtitleScale: 1.0,
+            castSubtitleStyle: CastSubtitleStyle.outline.rawValue,
             autoPlayNext: true,
             autoUpdateCheck: true,
             onlineDetails: true,
@@ -111,6 +122,19 @@ enum SubtitleAuto: String, CaseIterable {
     static var current: SubtitleAuto {
         if Prefs.bool(Prefs.hideSubtitleNotices) { return .never }
         return SubtitleAuto(rawValue: Prefs.string(Prefs.subtitleAuto)) ?? .never
+    }
+}
+
+/// How a Chromecast draws subtitles (Settings > Subtitles), added 2026-12-04. Only for
+/// Chromecast: an AirPlay TV draws subtitles in its own caption style, and this Mac in its own.
+enum CastSubtitleStyle: String, CaseIterable {
+    /// White text with a black outline: the look before there was a choice, and the default.
+    case outline
+    /// White text on a translucent black box, easier to read over a bright picture.
+    case darkBox
+
+    static var current: CastSubtitleStyle {
+        CastSubtitleStyle(rawValue: Prefs.string(Prefs.castSubtitleStyle)) ?? .outline
     }
 }
 

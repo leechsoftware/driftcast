@@ -103,10 +103,15 @@ struct VobSubIDX {
     }
 
     /// Convert "hh:mm:ss:ms" timestamp string to TimeInterval (seconds)
+    ///
+    /// Each part is whole digits. Read as Double, "inf", "nan" and "1e300" were times too, and one
+    /// crashed the app when the cue's time was written out (2026-12-04). A time past about 115 days
+    /// is damage as well; its picture is skipped.
     private func convertTimestampToTimeInterval(_ timestamp: String) -> TimeInterval? {
         let components = timestamp.split(separator: ":")
 
         guard components.count == 4,
+              components.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && $0.isNumber } }),
               let hours = Double(components[0]),
               let minutes = Double(components[1]),
               let seconds = Double(components[2]),
@@ -115,7 +120,8 @@ struct VobSubIDX {
             return nil
         }
 
-        return (hours * 3600) + (minutes * 60) + seconds + (milliseconds / 1000)
+        let time = (hours * 3600) + (minutes * 60) + seconds + (milliseconds / 1000)
+        return time.isFinite && time <= 10_000_000 ? time : nil
     }
 
     /// Function to parse the palette from the line
