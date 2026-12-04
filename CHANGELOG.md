@@ -11,12 +11,25 @@ earlier versions are on the [releases page](https://github.com/leechsoftware/dri
 - **Install Automatically** is a checkmark item in the subtitle menus.
 - **"Installed automatically"** pill under the poster, with a Remove button to take them off.
 - **A Settings gear** is in the main window's toolbar, by the Details button.
+- **Repeat Playlist** in the Playback menu plays the list again from the top.
+- **Your Chromecast is remembered** and chosen again when Driftcast starts.
+- **Audio delay, downmix and volume boost** are remembered for each screen.
+- **Subtitle style on Chromecast:** an outline or a dark box, in Settings > Subtitles.
+- **Clear Cached Details and Pictures** in Settings > General shows how much space they take.
+- **Clear…** beside Export… empties the list of videos you've watched.
 
 ### Changed
 
 - **The subtitle menu** no longer shows "(Same Release)" after a found match.
 - **"Search OpenSubtitles when the video has none"** was removed, so videos no longer pause at the start to search.
 - **The OMDb key field is gone** from Settings; film ratings come from Wikidata.
+- **Subtitles install by themselves only for the video you play**, so browsing the list doesn't use up the day's downloads.
+- **Subtitles without release details in their name** are offered, never installed by themselves.
+- **Episodes named only "S01E01"** take the show's name from their folder; double episodes and "[01]" numbering are recognized.
+- **Updates** wait until you've finished watching, and must be notarized by Apple.
+- **Phone, WhatsApp and Zoom recordings** aren't looked up online.
+- **New Playlist** opens its name for typing wherever you start it.
+- **Show in Finder** reveals the selected video.
 - **The privacy notes, README and descriptions** match all of this.
 
 ### Fixes
@@ -24,6 +37,14 @@ earlier versions are on the [releases page](https://github.com/leechsoftware/dri
 - **Videos the TV can't play** are retried converted, but no longer when playback was stopped or the connection dropped.
 - **A subtitle file you add** to a video now comes on the next time it plays, and the details panel shows the subtitle a video will start with.
 - **Locate…** keeps a video's subtitle choice and Convert This Video.
+- **A paused video** no longer starts playing by itself after a subtitle or audio change.
+- **Resume** no longer skips a few seconds ahead.
+- **Videos start sooner**, without waiting for their poster.
+- **A network disk that stops answering** no longer holds up playback or freezes the details panel.
+- **Films** are no longer matched to TV shows that share part of their name.
+- **Damaged subtitle files** can't crash Driftcast, and accented text reads correctly.
+- **Quitting while connecting to a Chromecast** closes the player on the TV.
+- **Undo of a rename** updates the playing video's name.
 
 ## 1.1.5 (26 November 2026)
 
