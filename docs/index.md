@@ -1,6 +1,6 @@
 ---
 title: Free Mac App to Cast MKV and Any Video to Chromecast and Apple TV
-description: Driftcast plays MKV, AVI and nearly any video from your Mac on Chromecast, Apple TV and AirPlay 2 TVs. Free and open source; an alternative to Airflow, Beamer, Elmedia Player, JustStream, Infuse and Plex.
+description: Driftcast casts MKV, AVI and nearly any video from your Mac to Apple TV and Chromecast. An alternative to VLC, Beamer, Elmedia Player, JustStream, Infuse and Plex.
 ---
 
 <p align="center"><img src="images/icon-360.png" width="180" height="180" alt="The Driftcast app icon"></p>
@@ -9,7 +9,7 @@ description: Driftcast plays MKV, AVI and nearly any video from your Mac on Chro
 
 **Nearly any video on your Mac, on the biggest screen in the house.** Chromecast, Apple TV and AirPlay 2 TVs, with no waiting and no conversion it doesn't need. Driftcast streams MKV, AVI, WMV, TS and nearly any other video file, converting only what the device can't play.
 
-Driftcast is a free, open-source Mac app from Leech Software. It is the free alternative to Airflow, Beamer, Elmedia Player, JustStream, Infuse and Plex for playing the video files on your Mac on the TV.
+Driftcast is a Mac app from Leech Software. It is an alternative to VLC, Beamer, Elmedia Player, JustStream, Infuse and Plex for casting video from your Mac to Apple TV and Chromecast.
 
 <p><a href="https://github.com/leechsoftware/driftcast/releases/latest"><strong>Download the latest version</strong></a> · <a href="https://github.com/leechsoftware/driftcast">Source code on GitHub</a> · <a href="https://github.com/leechsoftware/driftcast/blob/main/docs/DESCRIPTION.md">Everything it does, in detail</a> · <a href="https://github.com/leechsoftware/driftcast/blob/main/PRIVACY.md">Privacy</a></p>
 
@@ -64,7 +64,7 @@ Release builds are signed with a Developer ID and notarized by Apple. The source
 - [How to get subtitles on Chromecast from a Mac]({{ '/chromecast-subtitles-from-mac/' | relative_url }})
 - [How to play DTS audio on Chromecast from a Mac]({{ '/dts-audio-chromecast-mac/' | relative_url }})
 - [How to cast 4K HDR video from a Mac]({{ '/cast-4k-hdr-video-from-mac/' | relative_url }})
-- [A free Airflow alternative for Mac]({{ '/free-airflow-alternative-for-mac/' | relative_url }})
+- [A VLC alternative for Mac]({{ '/vlc-alternative-for-mac/' | relative_url }})
 
 ## Supported macOS versions and Macs
 

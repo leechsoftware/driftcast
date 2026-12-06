@@ -12,4 +12,4 @@ Driftcast is free and open source, with no account, trial or ads. It needs macOS
 - [How to get subtitles on Chromecast from a Mac]({{ '/chromecast-subtitles-from-mac/' | relative_url }})
 - [How to play DTS audio on Chromecast from a Mac]({{ '/dts-audio-chromecast-mac/' | relative_url }})
 - [How to cast 4K HDR video from a Mac]({{ '/cast-4k-hdr-video-from-mac/' | relative_url }})
-- [A free Airflow alternative for Mac]({{ '/free-airflow-alternative-for-mac/' | relative_url }})
+- [A VLC alternative for Mac]({{ '/vlc-alternative-for-mac/' | relative_url }})

@@ -15,8 +15,8 @@
 </p>
 
 <p align="center">
-  The free, open-source alternative to Airflow, Beamer, Elmedia Player, JustStream, Infuse and Plex<br>
-  for playing MKV, AVI and any other video from your Mac on the TV.
+  An alternative to casting with VLC, Beamer, Elmedia Player, JustStream, Infuse and Plex<br>
+  for MKV, AVI and any other video from your Mac to Apple TV and Chromecast.
 </p>
 
 <p align="center">
@@ -74,7 +74,7 @@
 
 ## WHY?
 
-Playing a video from your Mac on the TV shouldn't cost money, need an account, or turn into an evening of fiddling. Yet the apps people end up with all want something: **Airflow** and **Beamer** are paid apps with time-limited trials, **Elmedia Player** keeps casting behind its PRO upgrade, **JustStream** comes with a Setapp subscription, **Infuse** needs Infuse Pro before it will cast from a Mac, and **Plex** wants a media server installed and a library built before you can watch a single file. The free routes aren't much kinder: **VLC**'s Chromecast output is famously hit and miss, mirroring your screen or casting a **Chrome tab** re-encodes your whole desktop at whatever quality the Wi-Fi allows, and converting the file first with **HandBrake** means waiting for the conversion before you can press play.
+Playing a video from your Mac on the TV shouldn't cost money, need an account, or turn into an evening of fiddling. Yet the apps people end up with all want something: **Beamer** is a paid app with a time-limited trial, **Elmedia Player** keeps casting behind its PRO upgrade, **JustStream** comes with a Setapp subscription, **Infuse** needs Infuse Pro before it will cast from a Mac, and **Plex** wants a media server installed and a library built before you can watch a single file. The free routes aren't much kinder: **VLC**'s Chromecast output is famously hit and miss, mirroring your screen or casting a **Chrome tab** re-encodes your whole desktop at whatever quality the Wi-Fi allows, and converting the file first with **HandBrake** means waiting for the conversion before you can press play.
 
 Driftcast replaces all of that with one free app. Drop in an MKV, AVI, WMV, TS or almost anything else, pick your Chromecast, Apple TV or AirPlay 2 TV, and it works out what the device can play by itself: everything it can handle is passed through untouched, and only the stream it can't play is converted, on the GPU, while you watch. Subtitles arrive as real text, HDR and surround sound stay intact, the TV remote can skip through the real running time, and the poster and plot show up before the film starts. There's no account, no trial, no ads, no telemetry and nothing to install besides the app. It's GPL, so it stays free, and anyone can read every line of it.
 
@@ -322,7 +322,7 @@ flowchart LR
 - [How to get subtitles on Chromecast from a Mac](https://leechsoftware.github.io/driftcast/chromecast-subtitles-from-mac/)
 - [How to play DTS audio on Chromecast from a Mac](https://leechsoftware.github.io/driftcast/dts-audio-chromecast-mac/)
 - [How to cast 4K HDR video from a Mac](https://leechsoftware.github.io/driftcast/cast-4k-hdr-video-from-mac/)
-- [A free Airflow alternative for Mac](https://leechsoftware.github.io/driftcast/free-airflow-alternative-for-mac/)
+- [A VLC alternative for Mac](https://leechsoftware.github.io/driftcast/vlc-alternative-for-mac/)
 
 ## Download
 
