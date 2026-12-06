@@ -1,6 +1,6 @@
 ---
 title: Free Mac App to Cast MKV and Any Video to Chromecast and Apple TV
-description: Driftcast casts MKV, AVI and nearly any video from your Mac to Apple TV and Chromecast. An alternative to VLC, Beamer, Elmedia Player, JustStream, Infuse and Plex.
+description: Driftcast casts MKV, AVI and nearly any video from your Mac to Apple TV and Chromecast. An alternative to VLC, Beamer, Infuse and Plex.
 ---
 
 <p align="center"><img src="images/icon-360.png" width="180" height="180" alt="The Driftcast app icon"></p>
@@ -9,7 +9,7 @@ description: Driftcast casts MKV, AVI and nearly any video from your Mac to Appl
 
 **Nearly any video on your Mac, on the biggest screen in the house.** Chromecast, Apple TV and AirPlay 2 TVs, with no waiting and no conversion it doesn't need. Driftcast streams MKV, AVI, WMV, TS and nearly any other video file, converting only what the device can't play.
 
-Driftcast is a Mac app from Leech Software. It is an alternative to VLC, Beamer, Elmedia Player, JustStream, Infuse and Plex for casting video from your Mac to Apple TV and Chromecast.
+Driftcast is a Mac app from Leech Software. It is an alternative to VLC, Beamer, Infuse and Plex for casting video from your Mac to Apple TV and Chromecast.
 
 <p><a href="https://github.com/leechsoftware/driftcast/releases/latest"><strong>Download the latest version</strong></a> · <a href="https://github.com/leechsoftware/driftcast">Source code on GitHub</a> · <a href="https://github.com/leechsoftware/driftcast/blob/main/docs/DESCRIPTION.md">Everything it does, in detail</a> · <a href="https://github.com/leechsoftware/driftcast/blob/main/PRIVACY.md">Privacy</a></p>
 

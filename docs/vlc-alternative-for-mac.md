@@ -1,12 +1,12 @@
 ---
 title: A VLC Alternative for Mac
-description: Driftcast is an alternative to VLC, Beamer, Elmedia Player and JustStream for casting video from a Mac to Apple TV and Chromecast.
+description: Driftcast is an alternative to VLC and Beamer for casting video from a Mac to Apple TV and Chromecast.
 permalink: /vlc-alternative-for-mac/
 redirect_from:
   - /free-airflow-alternative-for-mac/
 ---
 
-VLC can cast to Chromecast, though users have long reported trouble with subtitles and unreliable playback. [Driftcast](https://github.com/leechsoftware/driftcast/releases/latest) is built for casting video from a Mac to Apple TV and Chromecast. It also covers what people look for in Beamer, Elmedia Player, JustStream and similar apps.
+VLC can cast to Chromecast, though users have long reported trouble with subtitles and unreliable playback. [Driftcast](https://github.com/leechsoftware/driftcast/releases/latest) is built for casting video from a Mac to Apple TV and Chromecast. It also covers what people look for in Beamer and similar apps.
 
 ## What Driftcast does
 
