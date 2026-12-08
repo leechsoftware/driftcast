@@ -68,6 +68,12 @@ Per release:
    `gh release create v1.1.3 Releases/1.1.3/Driftcast-1.1.3.dmg Releases/1.1.3/Driftcast-1.1.3.zip --title "Driftcast 1.1.3" --notes-file notes.md`
    (with Driftcast's own token in `GH_TOKEN`; see the note on accounts below). Drafts and
    pre-releases are not offered to the app.
+   End the notes with a line of their own, `<!-- build 24 -->`, with the build number
+   (`CURRENT_PROJECT_VERSION`) in it. GitHub doesn't show the line and the update dialog
+   drops it (since 1.1.3); Check for Updates reads it. It is what lets a version be published again
+   under the same number with only the build raised: copies of that version with an earlier
+   build are then offered it (since 1.1.7 build 24; builds before that compare the version
+   alone and are not told). Without the line a release is offered by its version alone.
 4. If the bundled ffmpeg changed, update its versions and library table in `NOTICE.md`. The
    zip contains GPL programs, so their source must stay obtainable: the surest way is to
    attach the matching `ffmpeg-<version>.tar.xz` archives from ffmpeg.org to the release too.

@@ -63,7 +63,19 @@ final class CastTarget: PlaybackTarget {
 
     /// Asleep for longer than this, the link has been silent past the 25 seconds the heartbeat
     /// allows, and has probably gone.
-    private static let sleepGap: Double = 30
+    nonisolated private static let sleepGap: Double = 30
+    /// A sleep shorter than this is no more than a late timer and changes nothing.
+    nonisolated private static let briefSleep: Double = 5
+
+    /// What a heartbeat makes of the time this Mac slept since the last one. Any real sleep
+    /// gives the link its 25 seconds afresh (`fresh`): the silence while the Mac slept says
+    /// nothing about the device. Only a sleep past `sleepGap` also counts as a wake (`woke`),
+    /// after which a link found dead isn't remade. Until 1.1.7 build 24 only a sleep past
+    /// `sleepGap` did either, so a lid closed for 20 to 30 seconds left a healthy link looking
+    /// silent for over 25, and it was dropped and made again.
+    nonisolated static func afterSleep(of slept: Double) -> (fresh: Bool, woke: Bool) {
+        (slept > briefSleep, slept > sleepGap)
+    }
 
     let device: CastDeviceInfo
     var onStatus: ((TargetStatus) -> Void)?
@@ -204,13 +216,12 @@ final class CastTarget: PlaybackTarget {
 
     private func heartbeat() {
         guard let channel else { return }
-        if lastTick.sleptSince > Self.sleepGap {
-            // This Mac has been asleep. The silence while it slept says nothing about the device,
-            // so the link has a fresh 25 seconds to answer this PING. If it has gone, it isn't
-            // remade (see channelLost).
-            wokeAt = Date()
-            lastHeard = Date()
-        }
+        // This Mac has been asleep. The silence while it slept says nothing about the device,
+        // so the link has a fresh 25 seconds to answer this PING. After a long sleep, a link
+        // that has gone isn't remade (see channelLost).
+        let sleep = Self.afterSleep(of: lastTick.sleptSince)
+        if sleep.woke { wokeAt = Date() }
+        if sleep.fresh { lastHeard = Date() }
         lastTick = Tick()
         if Date().timeIntervalSince(lastHeard) > 25 { channelLost("no heartbeat", on: channel); return }
         channel.send(namespace: NS.heartbeat, destination: "receiver-0", payload: ["type": "PING"])

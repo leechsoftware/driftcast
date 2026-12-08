@@ -9,8 +9,9 @@ your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so nearly any file plays on nearly
 any device without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.7 (build 23), released 7 December 2026. It is
-written from the source code, so every statement below corresponds to something the code
+This document describes version 1.1.7 (build 24): 1.1.7 was released on 7 December 2026 and
+published again the next day, under the same number, with what is marked "since 1.1.7 build
+24" below. It is written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
 version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)" or "since
 1.1.2", what changed in 1.1.3 "(new in 1.1.3)" or "since 1.1.3", and so on through 1.1.7.
@@ -317,7 +318,14 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   ("Season 1", "Series 2", "S01", "Specials"), which also gives the season to a name that has
   none; Downloads, Desktop, Documents, Movies, Videos and other folders for videos of every
   kind, home folders and the top of a disk don't count as a show's name. Read alone, such a
-  name was a film called "S01E01 - Pilot". A result must
+  name was a film called "S01E01 - Pilot". Since 1.1.7 build 24: a name that starts with a
+  bare number of one to three digits, in a folder that says the season ("Breaking Bad/Season
+  1/01 - Pilot.mkv", "Breaking.Bad.S03.1080p/07 One Minute.mkv"), is that episode of the
+  folder's show (not a date, "01-02-2024", and not without a season's folder); an episode
+  number may have four digits ("One Piece - 1071", "E1071", "[1071]") unless they could be a
+  year (1920 to 2099); and three or more single letters with dots between them keep their
+  dots ("Agents.of.S.H.I.E.L.D.S01E01" is "Agents of S.H.I.E.L.D", "M.A.S.H", "S.W.A.T";
+  two letters, as in "L.A.Confidential", are read as before). A result must
   match the title (and the year, when both are known) or it is not shown. Since 4 December
   2026 a title with no episode number takes a TVmaze show only of its exact name, so a film
   is no longer given a show that merely shares part of its name ("Christmas 2019" took
@@ -410,6 +418,13 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   without converting the video. One the recognizer can't read is drawn into the picture during
   conversion instead, by itself. Until 2 December 2026 a Settings switch ("Convert picture
   subtitles (PGS, VobSub) to text") could turn the reading off; it was taken out as unneeded.
+  A DVD index (`.idx`) that holds several languages is listed as one subtitle for each of
+  them since 1.1.7 build 24 ("French · IDX · External"; "name · IDX · Track 2 · External"
+  for one with no language); it was one subtitle, read in the language its `langidx:` line
+  names or the first, and the others couldn't be had. Added by hand, the one in the
+  Settings language comes on, else the first. A pick saved for the whole index earlier
+  starts its first language. Remove Subtitle still lists the index as one file and takes
+  all its languages away.
 - Other picture subtitles (DVB, XSUB) are drawn into the picture.
 - **Subtitles come on when the audio is in another language**, unless that is changed:
   Settings > Subtitles has a "Turn on closed captions" menu (Always, When the audio is in
@@ -613,7 +628,11 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   and the order is still yours to change by dragging.
 - **Added videos are shown** (new in 1.1.3): after a drop, Add Videos… or Open…, the first
   video added is selected and the list scrolls to it. When everything dropped was listed
-  already, the first of those rows is selected instead.
+  already, the first of those rows is selected instead. Since 1.1.7 build 24, files dragged
+  in from the Finder and let go between two rows go in there, where the line is drawn
+  (they went to the end of the list wherever they were dropped); episodes of a show still
+  go to their season's playlist. This drop was built the way the sidebar's is and has not
+  been tried by hand.
 - Under "Nothing playing" the playback bar says "Double-click a video to play it" (it said
   "Not playing" until 1.1.3, the same thing twice).
 - Resume where you left off (positions saved every five seconds and on quit); "Play from
@@ -719,7 +738,11 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   (new in 1.1.1).
 - **View:** Show Details (⌥⌘I), plus the standard sidebar and toolbar items.
 - **Playback:** Play/Pause (⌘P), Stop (⌘.), Skip Forward/Back 10 Seconds (⌥→ / ⌥←), Skip
-  Forward/Back 1 Minute (⌥⇧→ / ⌥⇧←), Next/Previous Video (⇧⌘→ / ⇧⌘←), Repeat Playlist (a
+  Forward/Back 1 Minute (⌥⇧→ / ⌥⇧←; since 1.1.7 build 24 skips made within about a third of a
+  second of each other are added up from where the last was heading and sent as one seek
+  when they stop, where each was counted from wherever the device last said it was, so six
+  quick presses could move 20 seconds, and a video being converted began a conversion for
+  each), Next/Previous Video (⇧⌘→ / ⇧⌘←), Repeat Playlist (a
   checkmark item, since 4 December 2026), Volume Up/Down (⌘↑ / ⌘↓),
   Mute (since 1.1.3; it follows a TV muted with its own remote), Audio Track submenu, Volume Booster, Downmix to Stereo, Convert This Video (since 1.1.6 build 20), Audio Delay (⌥⌘] later, ⌥⌘[
   earlier, Reset).
@@ -792,6 +815,14 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - Checks the project's GitHub releases at launch and every 40 minutes (switchable; every eight
   hours until 1.1.6 build 17) and offers
   a new version in a dialog ("Update version X available"): Update Now (downloads it, checks it is signed by Leech Software, closes and reopens as the new version), Remind Me Later, Skip This Version.
+  Since 1.1.7 build 24 the build number tells two copies of one version apart: a release
+  whose notes carry `<!-- build N -->` (a comment GitHub doesn't show; else "(build N)" in
+  the release's name) is offered to a copy of the same version with an earlier build, and
+  the dialog, About and Settings then name it with its build ("1.1.7 (build 24)"). Skip
+  This Version then skips that build alone. The downloaded app is held to the same rule
+  (a later version, or the same one in a later build), and so is the check at the next
+  launch that the swap worked. Builds before 24 compare the version alone, so a copy on
+  build 23 is not offered build 24.
   Since 4 December 2026 the update must also be notarized by Apple (the ticket stapled to it
   answers that offline), and when this account can't replace Driftcast where it is (a
   standard user with it in /Applications, a disk image, a read-only folder) the dialog
@@ -928,6 +959,10 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 9. **The device fetches** the playlist, init segment and segments from Driftcast's HTTP server.
    A segment that isn't produced yet makes the server wait for the job; a request far from any
    running job starts a new job there (at most two jobs; the least recently used is stopped).
+   Since 1.1.7 build 24 finding the job and starting one is a single step, so requests
+   that come together for the same far place (right after a seek) share one new job where
+   each started its own (four at once started three). When the later of two segments is
+   asked for first, the earlier one still gets a job of its own: a run can't go back.
    A request the device gives up on (it hangs up, as in a fast scrub) starts no job (since 4
    December 2026; abandoned requests started jobs that put out the one being played, over
    and over).
@@ -947,6 +982,12 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   4 December 2026 the port is no longer opened for sharing: a second copy (a test copy, or
   another person logged in) that finds 48100 in use takes a free port, and its URLs carry
   the port it really has, where both could listen on 48100 and get each other's requests.
+  Since 1.1.7 build 24 it answers only this Mac and the networks it is on: a caller's
+  address must be loopback, link-local, in a private range (10, 172.16 to 172.31, 192.168,
+  100.64 to 100.127, IPv6 fc00::/7) or on the network of one of this Mac's interfaces (an office that hands out
+  internet addresses); anyone else is hung up on before a request is read, and the first
+  one turned away in a run goes in the error log. A stream's address has a random id nobody
+  outside could guess, but the port itself answered whoever could reach it.
 - **Limits** (since 4 December 2026; before, the server closed nothing, and an unplugged
   Chromecast's connections stayed open for good): at most 64 connections, past which the one
   that has waited longest for a request is closed (or, with all 64 busy, the new one is
@@ -999,7 +1040,10 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - **Protocol:** Cast v2 messages are hand-encoded protobuf (`CastMessage`: protocol version,
   source, destination, namespace, payload type, UTF-8 payload) framed by a 4-byte big-endian
   length. Namespaces: `tp.connection` (CONNECT/CLOSE), `tp.heartbeat` (PING every 5 s, PONG
-  on request, a 25-second silence drops the link), `receiver` (GET_STATUS, LAUNCH, STOP,
+  on request, a 25-second silence drops the link; time this Mac spent asleep doesn't count
+  toward it: since 1.1.7 build 24 any sleep of more than 5 seconds gives the link its 25
+  seconds afresh, where only one of more than 30 did, so a lid closed for 20 to 30 seconds
+  dropped a healthy link), `receiver` (GET_STATUS, LAUNCH, STOP,
   SET_VOLUME), `media` (LOAD, PLAY, PAUSE, SEEK, STOP, GET_STATUS).
 - **Session:** CONNECT to `receiver-0`; GET_STATUS to join the Default Media Receiver
   (`CC1AD845`) if it is already running, else LAUNCH it and poll until its transport id
@@ -1046,6 +1090,12 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   it leaves the video on the Mac. With a video loaded and its window closed, the window opens
   first; with nothing loaded, the toolbar's own picker is the fallback. Confirmed on an
   AirPlay TV.
+- Since 1.1.7 build 24, This Mac in the Output menus, chosen while an AirPlay TV shows the
+  video, opens that same list: this Mac is one of the devices in it, and choosing it there
+  brings the video back. (It did nothing: the output was this Mac's player already.) And
+  AirPlay turned on or off under a loaded video loads it again where it is, when the other
+  screen has its own audio delay, downmix, booster or Convert This Video. Neither was tried
+  on a TV.
 - The TV's own pause and seek panel shows the cleaned name, short enough not to wrap: an
   episode is its season and episode alone, "Season 4, Episode 7", without the show's name
   (the user's request, 2026-12-02; in 1.1.5 build 15 it was "The Sopranos · Season 4,
@@ -1091,6 +1141,25 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   fixer and cached in Application Support/Driftcast/OCR keyed by file, modification date and
   track. Without OCR (or for DVB/XSUB), the subtitle is overlaid onto the video during
   conversion.
+- Since 1.1.7 build 24 a track's pictures are kept as the run-length data the stream holds
+  and decoded when the recognizer takes each (`EncodedPicture`, decoded in
+  `SubtitleImageSource.createImage`); every picture was decoded when the track was read and
+  held, a byte a pixel, until the last was recognized. Measured: 2,000 full-frame DVD
+  pictures held 818 MB and now hold 14 MB; 500 full-frame 1080p Blu-ray pictures 1,000 MB
+  and now 15 MB. Each picture is decoded once more than before (once as the track is read,
+  so that a damaged one is skipped as it was and a Blu-ray picture shown twice is still one
+  line; 0.3 to 0.7 ms each). A track stops at 50,000 pictures or 1 GB of run-length data
+  (it was 2 GB decoded, which a long track of full-frame pictures could reach and be cut
+  off); a file made to repeat one huge picture holds little memory now but can take
+  minutes of one core to read, and stops with the video.
+- One language of a multi-language `.idx` is `SubtitleChoice.external(url, track:)`: its
+  place among the index's languages (`VobSubIDX.languages(in:)`: one for each `index:`
+  number among the sections that have timestamps, in file order, which is how the bundled
+  ffmpeg numbers its subtitle streams of an index; measured) and its `id:` code. The reader
+  takes that section, burn-in maps `[n:s:<place>]` where it always drew the first, and the
+  kept reading is per language. The index (up to 4 MB) is read whenever a video's subtitles
+  are listed. Tried only on indexes the harness builds, not on a ripped disc's, and the
+  burn-in only on the software route.
 - Since 1.1.3 the MKV reader keeps every element inside its parent and the file (a file
   still being written, or a damaged one, ends the reading instead of looping), reads tracks
   packed with zlib or header stripping (bzip2, LZO and encrypted ones are burned in), and
@@ -1118,7 +1187,12 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   had been counted), and Cancel in Find Subtitles Online during a download keeps the file,
   which was counted, but doesn't attach it. Portuguese, Chinese and Norwegian are asked for as `pt-br,pt-pt`,
   `zh-cn,zh-tw` and `no`. Forced-only results are listed last and marked, and the automatic
-  search never picks one.
+  search never picks one. Since 1.1.7 build 24 up to three pages of results are read (150;
+  only the first 50 were, in no order that put this copy's first), a result on two pages is
+  listed once, and a subtitle OpenSubtitles marks as translated by a machine (`ai_translated`
+  or `machine_translated`) is listed after a person's of the same kind and marked MACHINE in
+  the search sheet. The sheet's language menu is the sheet's own since then: it starts as the
+  language in Settings > Subtitles and no longer changes it.
 
 ---
 
@@ -1176,7 +1250,7 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 | `~/Library/Application Support/Driftcast/Subtitles/` | subtitles downloaded from OpenSubtitles |
 | `~/Library/Application Support/Driftcast/OCR/` | text read from picture subtitles (SRT) |
 | `~/Library/Caches/Driftcast/Posters/` | poster frames (JPEG, keyed by path and modification date); emptied by Clear Cached Details and Pictures (since 4 December 2026) |
-| `~/Library/Caches/Driftcast/Keyframes/` | keyframe indexes for copied video |
+| `~/Library/Caches/Driftcast/Keyframes/` | keyframe indexes for copied video; since 1.1.7 build 24 a list not read for 120 days is removed at launch, and beyond 3000 lists the ones read longest ago (a list is kept under its video's path and date, so one for a video since moved or deleted was never removed) |
 | `~/Library/Caches/Driftcast/Metadata/`, `Artwork/` | film and show details and their posters; emptied by Clear Cached Details and Pictures (since 4 December 2026) |
 | `~/Library/Application Support/Driftcast/title-overrides.json` | titles corrected by hand |
 | `~/Library/Application Support/Driftcast/title-names.json` | names typed in the list with Rename (new in 1.1.3) |
@@ -1294,15 +1368,65 @@ local-network permission.
     subtitle search when the keychain didn't give one; it now stops at each (a fork with
     no key of its own sets `DRIFTCAST_NO_SUBTITLE_KEY=1`). `bundle-ffmpeg.sh` puts the
     new folder together beside the downloads and moves it into place whole.
-- **Found by the same review and left as they are:** "This Mac" in the toolbar does
-  nothing while AirPlay is on (the remedy needs a real TV to try); a Mac sleep of 20 to 30
-  seconds can drop a healthy Chromecast link (the silence limit is 25 seconds, the sleep
-  allowance 30); ffmpeg started for a stream can outlive it by a few seconds when it
-  doesn't stop when asked; two requests arriving together can each start a conversion
-  for the same place; a right-click on many selected rows asks the disk about each file
-  on the main thread; the language menu in the subtitle search sheet changes the Settings
-  language.
-- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 810 on 4 December 2026, after the fixes from a review of the whole source; 841 in 1.1.7; 679 in 1.1.4, the new ones on the built-in key's file,
+- **What was added and fixed for 1.1.7 build 24** (8 December 2026): everything the review
+  of 7 December had found and left alone, and its list of possible additions. Each has a
+  check in the logic harness (938 checks in build 24, 841 in build 23) unless it says otherwise:
+  - *Updates.* The build number, as described under "Updates, about, license": the
+    comparison, the names shown, the comment in a release's notes, the record of a swap.
+    The dialog's own wording and the download of a same-version build were not tried
+    against a published release.
+  - *Playback.* Skips are added up (the rule for where one lands is checked; the timing of
+    a run of presses is not). AirPlay turned on or off under a loaded video makes the
+    screen another one, with its own saved audio adjustments (delay, downmix, booster) and
+    its own Convert This Video; the video played on with the other screen's until the next
+    load. Two seconds after the change it is now loaded again where it is, when either
+    differs (the rule is checked; the reload was not tried on a TV). "This Mac" in the
+    output menus did nothing while an AirPlay TV showed the video, the output being this
+    Mac's player already; it now opens the system's list of AirPlay devices, where this Mac
+    is one of them. macOS gives an app no call of its own that takes a video off an AirPlay
+    device; not allowing the player external playback may leave the sound on the TV, and
+    was not used. Not tried on a TV, and not checked.
+  - *Chromecast.* The sleep rule under "Protocol". The pretend receiver in the harness
+    gained checks for the poster's hold (loaded with autoplay off, reported as starting,
+    PLAY sent once when it ends), Pause during the hold, SEEK, and the heartbeat's PING.
+    Still nothing here was tried on a Chromecast.
+  - *Conversion.* A stream that stops ends its jobs and kills an ffmpeg that hasn't gone
+    after 4 seconds (`TranscodeJob.end`; `stop` alone left one stuck on a disk that had
+    stopped answering running until Driftcast quit), and removes its folder once they are
+    gone. The short run that makes the init segment for a part-way start is ended when the
+    start is given up, and the title card's ffmpeg is canceled with its stream. A canceled
+    `FFmpeg.run` with no time limit answers its caller after 4 seconds and kills the tool,
+    where the caller waited for good (checked with a shell that ignores the signal).
+    Finding a job and starting one are one step (checked: four requests together for a far
+    segment leave the files of one new job, which serves the next segment too; the same
+    four started three jobs before).
+  - *The server* answers this Mac and its networks only (the address rule and a server
+    turning a caller away are checked).
+  - *Names:* four-digit episode numbers, a bare number in a season's folder, an
+    abbreviation's dots, as described under "Titles are read from file names".
+  - *Subtitles.* More pages of OpenSubtitles results, machine translations after people's
+    and marked, the search sheet's own language (the reading and the order are checked; the
+    sheet is not, and the two marks are OpenSubtitles' documented `ai_translated` and
+    `machine_translated`, not seen in a live answer here).
+  - *Picture subtitles.* Each language of a DVD index is a subtitle of its own, and a
+    track's pictures are decoded as they are read instead of all at once, as described
+    under "Picture subtitles become text" and in the technical notes on subtitles.
+  - *List and details* (the app builds with these; none has a harness check, and none was
+    tried by hand): files dropped between two rows go in there (`ForEach.onInsert` for file
+    URLs; `Library.add` took a place already). The right-click menu asked the disk about
+    every selected file as it opened, on the main thread; several selected videos are now
+    asked about when they are selected, away from it, and one video is asked about as
+    before. While a frame is taken from the file for the details panel, its place shows a
+    small spinner in the frame's shape; the film icon stays for a video with nothing to
+    show. The Details window takes the name a video is given while it is open. The
+    speaker icon on the playing row has the VoiceOver name "Now playing".
+  - *Housekeeping.* Keyframe lists are pruned (see "Files and folders Driftcast uses"). A sound file
+    with no cover (`MediaInfo.hasPicture`) no longer starts ffmpeg for a frame each time
+    its row is drawn; one with a cover still shows it.
+- **Left from that review:** nothing on its list. What stays untried is said above and
+  under each feature: AirPlay and every Chromecast path on real devices, and the drop
+  between rows by hand.
+- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 810 on 4 December 2026, after the fixes from a review of the whole source; 841 in 1.1.7; 938 in 1.1.7 build 24; 679 in 1.1.4, the new ones on the built-in key's file,
   subtitle closeness and order, the search's notice and the lookup's offers and cache) covers the
   names, the orders, the time left, playlists and their saved files, missing videos, where
   later episodes go, the updater, the subtitle readers and the Chromecast messages. The rest

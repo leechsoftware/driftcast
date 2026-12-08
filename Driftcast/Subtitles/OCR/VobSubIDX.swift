@@ -18,21 +18,23 @@ struct VobSubIDX {
 
     // MARK: - Lifecycle
 
-    init(_ url: URL) throws {
+    /// `track` asks for one language of an index that holds several, by its place in
+    /// `languages(in:)`. Without it the language `langidx:` names (or the first) is read.
+    init(_ url: URL, track: Int? = nil) throws {
         do {
             // Only its ASCII lines matter. An index from an old Windows ripper can hold a comment
             // in another encoding ("# Français" in Windows-1252), which isn't UTF-8 and made the
             // whole file unreadable (until 1.1.7).
             let idxData = String(decoding: try Data(contentsOf: url), as: UTF8.self)
-            try parseIdxFile(idxData: idxData)
+            try parseIdxFile(idxData: idxData, track: track)
         } catch {
             throw macSubtitleOCRError.fileReadError("Failed to parse IDX file: \(error)")
         }
     }
 
-    init(_ idxData: String) throws {
+    init(_ idxData: String, track: Int? = nil) throws {
         do {
-            try parseIdxFile(idxData: idxData)
+            try parseIdxFile(idxData: idxData, track: track)
         } catch {
             throw macSubtitleOCRError.fileReadError("Failed to parse IDX file: \(error)")
         }
@@ -40,22 +42,76 @@ struct VobSubIDX {
 
     // MARK: - Methods
 
+    /// The languages an index holds, in the order players count them: one for each `index:` number
+    /// among the `id:` sections that have pictures, by where it first comes. A section with no
+    /// timestamps is no language of its own, and one that repeats an earlier section's number
+    /// carries that one on. ffmpeg, which draws picture subtitles into the video when OCR can't read
+    /// them, makes its subtitle streams of an index the same way, so a language's place here is
+    /// also its stream there.
+    static func languages(in idxData: String) -> [String?] {
+        tracks(lines(of: idxData)).map(\.language)
+    }
+
+    /// The languages of the index file at `url`, or nil for a file that can't be read. One far larger
+    /// than any index counts as that: this is asked whenever a video's subtitles are listed, and
+    /// shouldn't take a whole stray file into memory to find out it isn't an index.
+    static func languages(at url: URL) -> [String?]? {
+        guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount: listingLimit + 1), data.count <= listingLimit else { return nil }
+        return languages(in: String(decoding: data, as: UTF8.self))
+    }
+
+    /// The largest file `languages(at:)` reads. A long film's index with eight languages is under 1 MB.
+    private static let listingLimit = 4 << 20
+
+    /// Split on any line break, so an index written on Windows (CRLF, the usual kind) is read rather
+    /// than taken as one long line with nothing in it.
+    private static func lines(of idxData: String) -> [String] {
+        idxData.split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    /// What `languages(in:)` lists, with each language's `index:` number, which its sections are
+    /// found by.
+    private static func tracks(_ lines: [String]) -> [(language: String?, index: Int)] {
+        var tracks: [(language: String?, index: Int)] = []
+        /// The `id:` line last read, until its first timestamp shows that it holds pictures.
+        var section: (language: String?, index: Int)?
+        for line in lines {
+            if let named = parseLanguageLine(line) {
+                section = named
+            } else if let current = section, line.hasPrefix("timestamp:") {
+                if !tracks.contains(where: { $0.index == current.index }) {
+                    tracks.append(current)
+                }
+                section = nil
+            }
+        }
+        return tracks
+    }
+
     /// Reads the palette and, for one language, each picture's time and place in the .sub.
     ///
-    /// Lines are split on any line break, so an index written on Windows (CRLF, the usual kind) is read
-    /// rather than taken as one long line with nothing in it. An index can hold several languages, each
-    /// an `id:` section with its own timestamps; only the one `langidx:` names (or the first) is read,
-    /// where every section used to be merged into one track read in the last section's language.
-    private mutating func parseIdxFile(idxData: String) throws {
-        let lines = idxData.split(whereSeparator: \.isNewline)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+    /// An index can hold several languages, each an `id:` section with its own timestamps. One is
+    /// read: the one `track` asks for, else the one `langidx:` names (or the first). Every section
+    /// used to be merged into one track read in the last section's language, and until 1.1.7 build 24 a
+    /// language couldn't be asked for, so an index's other languages couldn't be read at all.
+    private mutating func parseIdxFile(idxData: String, track: Int?) throws {
+        let lines = Self.lines(of: idxData)
 
         var chosenIndex: Int?
         for line in lines where line.hasPrefix("langidx:") {
             chosenIndex = Int(line.dropFirst("langidx:".count).trimmingCharacters(in: .whitespaces))
         }
         let sections = lines.compactMap(Self.parseLanguageLine)
-        let chosen = sections.first { $0.index == chosenIndex } ?? sections.first
+        var chosen = sections.first { $0.index == chosenIndex } ?? sections.first
+        if let track {
+            let tracks = Self.tracks(lines)
+            // An index that has changed since its languages were listed may no longer have this one.
+            guard tracks.indices.contains(track) else { return }
+            chosen = tracks[track]
+        }
 
         // Timestamps before any `id:` line count only when the index has no sections at all.
         var inChosenSection = chosen == nil
@@ -72,6 +128,10 @@ struct VobSubIDX {
                 offsets.append(offset)
                 timestamps.append(timestamp)
             }
+        }
+        // The language it is listed under: the first section's, where sections share a number.
+        if track != nil {
+            language = chosen?.language
         }
     }
 

@@ -250,7 +250,7 @@ struct StreamPlan: Sendable {
             switch burn {
             case .embedded(let s):
                 burnSource = "[0:\(s.index)]"
-            case .external(let url):
+            case .external(let url, let track):
                 // Not with the film's -ss: ffmpeg adds the subtitle file's own start (its first
                 // line) to it and then trims everything before, so the line on screen where the
                 // stream starts, and in a file that begins late every line, was lost. Seeking a
@@ -259,7 +259,9 @@ struct StreamPlan: Sendable {
                 let early = startTime - 30
                 if early > 0.0005 { args += ["-seek_timestamp", "1", "-noaccurate_seek", "-ss", String(format: "%.4f", early)] }
                 args += ["-i", url.path]
-                burnSource = "[\(nextInput):s:0]"
+                // ffmpeg makes a subtitle stream of each language of a VobSub index, in the order
+                // `VobSubIDX.languages(in:)` counts them. Until 1.1.7 build 24 the first was always drawn.
+                burnSource = "[\(nextInput):s:\(track?.number ?? 0)]"
                 nextInput += 1
             }
         }

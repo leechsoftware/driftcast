@@ -170,6 +170,7 @@ final class PlaybackController: ObservableObject {
             guard let self else { return }
             self.isAirPlaying = active
             self.keepAwakeAsNeeded()
+            self.replanAfterScreenChange()
             self.airPlayExpectedSince = active ? Date() : nil
             self.airPlayProblem = nil
             // AirPlay ended (from the TV, say) and AVPlayer carries on here: with the video
@@ -333,6 +334,16 @@ final class PlaybackController: ObservableObject {
         selectOutput(.cast(device), remember: false)
     }
 
+    /// "This Mac" in the output menus. While an AirPlay TV shows the video the output is this
+    /// Mac's player already, so until 1.1.7 build 24 the choice did nothing at all. macOS
+    /// gives an app no way of its own to take a video off an AirPlay device: the system's
+    /// list of devices does it, where this Mac is one of them, so that list is opened. (Not
+    /// allowing the player external playback was the other candidate; it can leave the sound
+    /// on the TV, and wasn't tried on one.) Not tried on a TV.
+    func selectThisMac() {
+        if output == .local, isAirPlaying { Self.showAirPlayList?() } else { selectOutput(.local) }
+    }
+
     /// Ends the Chromecast session (closes the player on the TV) and returns to this Mac.
     func disconnectCast() {
         stop()
@@ -371,6 +382,7 @@ final class PlaybackController: ObservableObject {
         outputSettled = true
         // The details panel follows playback unless another video was picked out in the list.
         if infoItem == nil || infoItem?.id == nowPlaying?.id { infoItem = item }
+        forgetSkips()
         if fresh {
             isScrubbing = false   // a drag the last video's end cut off (see `finishStop`)
             tracksOwed = item.id
@@ -554,7 +566,7 @@ final class PlaybackController: ObservableObject {
                     let name: String
                     switch text {
                     case .embedded(let track): name = "track \(track.index)"
-                    case .external(let url): name = url.lastPathComponent
+                    case .external(let url, _): name = url.lastPathComponent
                     }
                     ErrorLog.record("Subtitles", "\(name) for \(item.url.lastPathComponent)", error: error)
                     if token == loadToken { subtitle = nil }
@@ -610,8 +622,11 @@ final class PlaybackController: ObservableObject {
             // them all up; a grab now gives up after `Thumbnailer.grabTimeout`.
             let filmPoster = details?.posterURL
             let length = info.duration
+            let hasPicture = info.hasPicture
             let posterGrab = Task { () -> Data? in
                 if let filmPoster, let data = await MetadataLookup.shared.artwork(filmPoster, within: 4) { return data }
+                // A sound file with no cover has no frame to take.
+                guard hasPicture else { return nil }
                 return await Thumbnailer.shared.poster(for: item.url, duration: length, forPlayback: true)
             }
             var artwork: Data?
@@ -876,7 +891,8 @@ final class PlaybackController: ObservableObject {
             library.rememberConversionAfterFailure(item.url, on: screen)
             ErrorLog.record("Playback", "\(item.url.lastPathComponent) plays converted on \(outputName); converted there from now on")
         }
-        if let t = s.time, !isScrubbing {
+        // Not during a run of skips either: the device is still saying where it was.
+        if let t = s.time, !isScrubbing, skipTarget == nil {
             position = min(max(0, session.fileTime(forDeviceTime: t)), max(duration, 0))
         }
         // The device reports twice a second; only tell the views when something changed.
@@ -1063,6 +1079,8 @@ final class PlaybackController: ObservableObject {
         // A drag on the timeline that the stop cut off never ends (the bar is disabled under
         // it): left set, every later video's position stood still and was saved wrong.
         isScrubbing = false
+        forgetSkips()
+        screenChangeWork?.cancel()
         target.stop()
         teardownSession()
         nowPlaying = nil
@@ -1079,6 +1097,8 @@ final class PlaybackController: ObservableObject {
     func seek(to time: Double) {
         // Not before the length is known (a video still opening): every place would be 0.
         guard let item = nowPlaying, duration > 0 else { return }
+        // A place chosen some other way (the timeline, the TV's remote) ends a run of skips.
+        if !seekingForSkip { forgetSkips() }
         let t = min(max(0, time), max(0, duration - 1))
         position = t
         var preparing = false
@@ -1100,7 +1120,93 @@ final class PlaybackController: ObservableObject {
         updateNowPlayingInfo()
     }
 
-    func skip(_ delta: Double) { seek(to: position + delta) }
+    /// Where a run of skips is heading, while it lasts (`skip`).
+    private var skipTarget: Double?
+    private var skipWork: DispatchWorkItem?
+    /// How long after a skip another one counts as part of the same run.
+    static let skipSettle = 0.35
+
+    /// One skip is sent at once. More within a moment of each other (the key held down, the
+    /// button pressed six times to go a minute on) are added up from where the last one was
+    /// heading and sent as one seek when they stop. Until 1.1.7 build 24 each was a seek of
+    /// its own, counted from wherever the device last said it was, which was often a place
+    /// from before the seek just sent: six presses could move 20 or 30 seconds, and a video
+    /// being converted started a conversion for each.
+    func skip(_ delta: Double) {
+        guard nowPlaying != nil, duration > 0 else { return }
+        let inRun = skipTarget != nil
+        let t = Self.skipLanding(from: skipTarget ?? position, by: delta, duration: duration)
+        skipTarget = t
+        skipWork?.cancel()
+        if inRun { position = t } else { seekForSkip(to: t) }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let landed = self.skipTarget else { return }
+            self.skipTarget = nil
+            if inRun, self.nowPlaying != nil { self.seekForSkip(to: landed) }
+        }
+        skipWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.skipSettle, execute: work)
+    }
+
+    /// Where a skip of `delta` seconds from `place` lands, kept inside the video as `seek` keeps it.
+    nonisolated static func skipLanding(from place: Double, by delta: Double, duration: Double) -> Double {
+        min(max(0, place + delta), max(0, duration - 1))
+    }
+
+    private var seekingForSkip = false
+    private func seekForSkip(to time: Double) {
+        seekingForSkip = true
+        defer { seekingForSkip = false }
+        seek(to: time)
+    }
+
+    /// A run of skips given up: the video stopped or another one started.
+    private func forgetSkips() {
+        skipWork?.cancel()
+        skipWork = nil
+        skipTarget = nil
+    }
+
+    // MARK: AirPlay turned on or off under a video
+
+    /// Opens the system's list of AirPlay devices (the app sets it at launch: the list
+    /// belongs to the windows, `AirPlayPicker`).
+    static var showAirPlayList: (@MainActor () -> Void)?
+
+    private var screenChangeWork: DispatchWorkItem?
+
+    /// AirPlay turned on or off while a video is loaded. The screen is another one then, with
+    /// its own saved audio adjustments (delay, downmix, booster) and its own Convert This
+    /// Video, and until 1.1.7 build 24 the video played on with the other screen's until the
+    /// next load. When either differs from what the stream was made with, the video is loaded
+    /// again where it is. Looked at two seconds on: AirPlay can report a stop for a moment
+    /// while it connects. Not tried on a TV.
+    private func replanAfterScreenChange() {
+        screenChangeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.output == .local, self.localTarget.isExternal == self.isAirPlaying,
+                  let item = self.nowPlaying, self.session != nil,
+                  let loaded = self.loadScreen, loaded != self.screenKey else { return }
+            switch self.phase {
+            case .playing, .paused, .buffering: break
+            case .idle, .preparing, .failed: return   // a load under way takes the screen as it finds it
+            }
+            guard Self.screenWantsReload(loaded: loaded, now: self.screenKey, options: self.options,
+                                         saved: Self.savedOptions(),
+                                         converts: { self.library.convertsVideo(item.url, on: $0) }) else { return }
+            self.restart(item, at: self.position)
+        }
+        screenChangeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: work)
+    }
+
+    /// Whether a stream made for the screen `loaded`, with the audio adjustments `options`,
+    /// has to be made again for the screen `now`.
+    nonisolated static func screenWantsReload(loaded: String, now: String, options: PlaybackOptions,
+                                              saved: [String: PlaybackOptions], converts: (String) -> Bool) -> Bool {
+        guard loaded != now else { return false }
+        return (saved[now] ?? PlaybackOptions()) != options || converts(now) != converts(loaded)
+    }
 
     // Next and Previous select the video they start in the list and bring it into view
     // (the user's request, 2026-11-20), when the playlist on show has it.
@@ -1211,9 +1317,12 @@ final class PlaybackController: ObservableObject {
             return
         }
         if nowPlaying?.extraSubtitles.contains(url) == false { nowPlaying?.extraSubtitles.append(url) }
-        let choice = SubtitleChoice.external(url)
-        if !subtitleChoices.contains(choice) { subtitleChoices.append(choice) }
-        selectSubtitle(choice)
+        // One choice, or one for each language of a VobSub index that holds several: of those the
+        // one in the Settings language comes on, else the first.
+        let added = SubtitleChoice.choices(forFile: url)
+        for choice in added where !subtitleChoices.contains(choice) { subtitleChoices.append(choice) }
+        let language = Prefs.string(Prefs.subtitleLanguage)
+        selectSubtitle(added.first { Lang.matches($0.language, language) } ?? added.first)
     }
 
     /// The subtitle OpenSubtitles was found to have for a video (the playing one unless another
@@ -1264,15 +1373,15 @@ final class PlaybackController: ObservableObject {
         if infoItem?.url == item.url { infoItem?.extraSubtitles.removeAll { $0 == url } }
         guard nowPlaying?.url == item.url else { return }
         nowPlaying?.extraSubtitles.removeAll { $0 == url }
-        let choice = SubtitleChoice.external(url)
         // Listed afresh, not just struck out: a file that also sits beside the video under its
         // name is found there and stays.
         if let info, let playing = nowPlaying {
             subtitleChoices = SubtitleChoice.available(for: playing, info: info)
         } else {
-            subtitleChoices.removeAll { $0 == choice }
+            subtitleChoices.removeAll { $0.externalFile == url }
         }
-        if subtitle == choice, !subtitleChoices.contains(choice) { selectSubtitle(nil, remember: false) }
+        // By its file: what is on may be any one language of a VobSub index.
+        if let on = subtitle, on.externalFile == url, !subtitleChoices.contains(on) { selectSubtitle(nil, remember: false) }
     }
 
     /// Adds the videos or folders and plays the first of them: what Open… chose, and files
@@ -1426,7 +1535,10 @@ final class PlaybackController: ObservableObject {
     nonisolated static func rememberedSubtitle(_ id: String?, in choices: [SubtitleChoice]) -> SubtitleChoice?? {
         guard let id, !Prefs.bool(Prefs.hideSubtitleNotices) else { return nil }
         if id == Library.subtitleOff { return .some(nil) }
-        guard let choice = choices.first(where: { $0.id == id }) else { return nil }
+        // A pick made until 1.1.7 build 24 names a VobSub index by its file alone. An index that holds several
+        // languages is now a choice for each of them, and its first stands for such a pick.
+        guard let choice = choices.first(where: { $0.id == id })
+            ?? choices.first(where: { $0.externalFile.map { SubtitleChoice.external($0).id } == id }) else { return nil }
         return .some(choice)
     }
 
@@ -1457,9 +1569,12 @@ final class PlaybackController: ObservableObject {
     /// ("Automatically install subtitles") count the same: installed, they are on.
     nonisolated static func startingSubtitle(_ choices: [SubtitleChoice], audio: MediaInfo.Audio?, added: [URL]) -> SubtitleChoice? {
         if !Prefs.bool(Prefs.hideSubtitleNotices) {
-            let attached = added.map(SubtitleChoice.external).filter(choices.contains)
+            // Each added file's choices: one, or one for each language of a VobSub index, of which
+            // the first stands for the file when none is in the Settings language.
+            let attached = added.map { file in choices.filter { $0.externalFile == file } }.filter { !$0.isEmpty }
             let pref = Prefs.string(Prefs.subtitleLanguage)
-            if let choice = attached.last(where: { Lang.matches($0.language, pref) }) ?? attached.last { return choice }
+            let wanted = attached.compactMap { $0.first { Lang.matches($0.language, pref) } }
+            if let choice = wanted.last ?? attached.last?.first { return choice }
         }
         return preferredSubtitle(choices, audio: audio)
     }

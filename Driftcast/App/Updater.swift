@@ -132,7 +132,8 @@ final class Updater: ObservableObject {
             UserDefaults.standard.set(lastCheck, forKey: Key.lastCheck)
         }
         switch outcome {
-        case .release(let release) where AppVersion.isNewer(release.version, than: AppVersion.installed):
+        case .release(let release) where AppVersion.isNewer(release.version, build: release.build,
+                                                            than: AppVersion.installed, build: AppVersion.installedBuild):
             status = .available(release)
             present(activating: manual)
         case .release, .none:
@@ -177,7 +178,7 @@ final class Updater: ObservableObject {
             if activating { window.makeKeyAndOrderFront(nil) }
             return
         }
-        guard skippedVersion != release.version, remindAfter.map({ Date.now >= $0 }) ?? true else { return }
+        guard skippedVersion != release.name, remindAfter.map({ Date.now >= $0 }) ?? true else { return }
         if activating || waited {
             stopHolding()
         } else if Self.videoIsPlaying || !NSApp.isActive {
@@ -189,7 +190,10 @@ final class Updater: ObservableObject {
         // Whether this copy can replace itself is asked now, not only whether there is a zip
         // (2026-12-04): a standard user can't replace a copy in /Applications, and is offered
         // the download instead.
-        let view = UpdateDialogView(newVersion: release.version, installed: AppVersion.installed,
+        // Named with their builds when both are one version ("1.1.7 (build 24)", "1.1.7 (build 23)").
+        let view = UpdateDialogView(newVersion: release.name,
+                                    installed: AppVersion.name(AppVersion.installed, build: release.build == nil ? nil : AppVersion.installedBuild,
+                                                               besides: release.version),
                                     canInstall: installable ?? UpdateInstaller.canInstall(release, replacing: Bundle.main.bundleURL),
                                     notes: release.notes.map(ReleaseNotes.lines) ?? [],
                                     page: release.page) { [weak self] choice in
@@ -214,7 +218,9 @@ final class Updater: ObservableObject {
                     self?.present(activating: false)
                 }
             case .skip:
-                self.skippedVersion = release.version
+                // By its name: a later version is skipped whatever its build, a later build of
+                // this version only until the next one.
+                self.skippedVersion = release.name
             }
             self.window?.close()
             self.letGo()
@@ -304,10 +310,11 @@ final class Updater: ObservableObject {
         install = .downloading(0)
         // Only what a DEBUG test run passes in may be older than the running copy.
         let newerThan = Self.testUpdate == nil ? AppVersion.installed : "0"
+        let newerThanBuild = Self.testUpdate == nil ? AppVersion.installedBuild : nil
         let app = Bundle.main.bundleURL
         installTask = Task { [weak self] in
             do {
-                let prepared = try await UpdateInstaller.prepare(download: source, replacing: app, newerThan: newerThan) { fraction in
+                let prepared = try await UpdateInstaller.prepare(download: source, replacing: app, newerThan: newerThan, build: newerThanBuild) { fraction in
                     Task { @MainActor in
                         guard let self, self.installRun == run, case .downloading = self.install else { return }
                         self.install = .downloading(fraction)
@@ -324,7 +331,8 @@ final class Updater: ObservableObject {
                 // swap will work; the next launch looks (`reportEarlierUpdate`).
                 UpdateInstaller.remember(.init(version: UpdateInstaller.version(of: prepared.replacement) ?? release.version,
                                                app: app.path, page: release.page, download: release.download,
-                                               diskImage: release.diskImage))
+                                               diskImage: release.diskImage,
+                                               build: UpdateInstaller.build(of: prepared.replacement) ?? release.build))
                 // From the run loop, not from inside this task (see the main window's close in
                 // `DriftcastApp`): the quit's own main-actor work can then run.
                 RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
@@ -357,7 +365,7 @@ final class Updater: ObservableObject {
     private func reportEarlierUpdate() {
         guard let pending = UpdateInstaller.pendingSwap() else { return }
         let here = Bundle.main.bundleURL
-        let outcome = UpdateInstaller.afterSwap(pending, running: AppVersion.installed, at: here)
+        let outcome = UpdateInstaller.afterSwap(pending, running: AppVersion.installed, build: AppVersion.installedBuild, at: here)
         if outcome == .otherCopy { return }
         UpdateInstaller.forgetPendingSwap()
         let report = UpdateInstaller.swapReport

@@ -9,16 +9,29 @@
 import CoreGraphics
 import Foundation
 
-/// How much of one track's pictures the readers keep in memory. Each picture is decoded to a byte a
-/// pixel, up to 4096 x 4096 (16 MB), and a damaged or hostile stream can show one large object over
-/// and over, or point every line of an index at one picture, until memory runs out. Past either
-/// limit a reader stops and keeps what it has read (2026-12-04).
+/// How much of one track's pictures the readers keep in memory. Each picture is kept as the
+/// run-length data its stream holds (`EncodedPicture`), and a damaged or hostile stream can show one
+/// object over and over, or point every line of an index at one picture, until memory runs out.
+/// Past either limit a reader stops and keeps what it has read (2026-12-04).
 enum PictureLimits {
-    /// Decoded bytes for a track. A three hour DVD film with every picture full frame is about
-    /// 1.3 GB, and a Blu-ray film's pictures, cut to their text, a few hundred MB.
-    static let trackBytes = 2 << 30
+    /// Run-length bytes for a track. A DVD picture is at most 64 KB and most are a few, so a long
+    /// film's come to 200 MB at the very most, and a Blu-ray film's whole track is seldom 100 MB.
+    /// Until 1.1.7 build 24 the pictures were held decoded and this counted decoded bytes, 2 GB of them.
+    static let trackBytes = 1 << 30
     /// Pictures for a track. A long film has a few thousand.
     static let trackPictures = 50_000
+}
+
+/// A subtitle's picture as a track keeps it: the run-length data its stream holds, with what
+/// decoding it needs. Until 1.1.7 build 24 every picture of a track was decoded when the track was read and
+/// held, a byte a pixel, until the last one had been recognized: over 1 GB for a long DVD film with
+/// full frame pictures. A picture is now decoded when the recognizer takes it (`createImage`) and
+/// let go once that one is read, so only the few being read at a time are held decoded.
+struct EncodedPicture: Sendable {
+    /// The bytes held for it, which `PictureLimits.trackBytes` counts.
+    let byteCount: Int
+    /// Decodes it to a byte a pixel, each an index into the subtitle's palette.
+    let decode: @Sendable () throws -> Data
 }
 
 /// Subtitle instances are no longer shared across OCR tasks; they are only moved
@@ -31,7 +44,7 @@ final class Subtitle: @unchecked Sendable {
     var imageYOffset: Int?
     var imageWidth: Int?
     var imageHeight: Int?
-    var imageData: Data?
+    var encodedImage: EncodedPicture?
     var imagePalette: [UInt8]?
     var imageAlpha: [UInt8]?
     var numberOfColors: Int?
@@ -41,7 +54,7 @@ final class Subtitle: @unchecked Sendable {
 
     init(index: Int, text: String? = nil, startTimestamp: TimeInterval? = nil, endTimestamp: TimeInterval? = nil,
          imageXOffset: Int? = nil, imageYOffset: Int? = nil, imageWidth: Int? = nil, imageHeight: Int? = nil,
-         imageData: Data? = nil, imagePalette: [UInt8]? = nil, imageAlpha: [UInt8]? = nil, numberOfColors: Int? = nil,
+         encodedImage: EncodedPicture? = nil, imagePalette: [UInt8]? = nil, imageAlpha: [UInt8]? = nil, numberOfColors: Int? = nil,
          evenOffset: Int? = nil, oddOffset: Int? = nil) {
         self.index = index
         self.text = text
@@ -51,7 +64,7 @@ final class Subtitle: @unchecked Sendable {
         self.imageYOffset = imageYOffset
         self.imageWidth = imageWidth
         self.imageHeight = imageHeight
-        self.imageData = imageData
+        self.encodedImage = encodedImage
         self.imagePalette = imagePalette
         self.imageAlpha = imageAlpha
         self.numberOfColors = numberOfColors
@@ -61,10 +74,11 @@ final class Subtitle: @unchecked Sendable {
 
     // MARK: - Functions
 
+    /// What the picture is drawn from. Nothing is decoded here: that waits for `createImage`.
     func makeImageSource() -> SubtitleImageSource? {
         guard
             let imageWidth,
-            let imageData,
+            let encodedImage,
             let imagePalette,
             let numberOfColors,
             imageWidth > 0
@@ -72,15 +86,9 @@ final class Subtitle: @unchecked Sendable {
             return nil
         }
 
-        let availableHeight = imageData.count / imageWidth
-        let resolvedHeight = min(imageHeight ?? availableHeight, availableHeight)
-        guard resolvedHeight > 0 else {
-            return nil
-        }
-
         return SubtitleImageSource(width: imageWidth,
-                                   height: resolvedHeight,
-                                   imageData: imageData,
+                                   height: imageHeight,
+                                   encodedImage: encodedImage,
                                    imagePalette: imagePalette,
                                    numberOfColors: numberOfColors)
     }
@@ -88,15 +96,16 @@ final class Subtitle: @unchecked Sendable {
 
 struct SubtitleImageSource {
     let width: Int
-    let height: Int
-    let imageData: Data
+    /// The height the stream gives. The picture is drawn no further than its decoded data goes.
+    let height: Int?
+    let encodedImage: EncodedPicture
     let imagePalette: [UInt8]
     let numberOfColors: Int
 
     // MARK: - Methods
 
     /// Converts the image data to RGBA format using the palette
-    private func imageDataToRGBA() -> Data {
+    private func imageDataToRGBA(_ imageData: Data, height: Int) -> Data {
         let bytesPerPixel = 4
         let pixelCount = width * height
         var rgbaData = Data(capacity: pixelCount * bytesPerPixel)
@@ -126,7 +135,17 @@ struct SubtitleImageSource {
 
     /// Converts the RGBA data to a CGImage
     func createImage(_ invert: Bool) -> CGImage? {
-        var rgbaData = imageDataToRGBA()
+        // Decoded here, as the recognizer takes the picture, and gone again when this returns.
+        guard let imageData = try? encodedImage.decode() else {
+            return nil
+        }
+        let availableHeight = imageData.count / width
+        let height = min(self.height ?? availableHeight, availableHeight)
+        guard height > 0 else {
+            return nil
+        }
+
+        var rgbaData = imageDataToRGBA(imageData, height: height)
         guard rgbaData.count == width * height * 4 else {
             return nil
         }

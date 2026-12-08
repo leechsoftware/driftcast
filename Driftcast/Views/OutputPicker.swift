@@ -55,7 +55,7 @@ struct OutputMenuItems: View {
 
     var body: some View {
         Button {
-            player.selectOutput(.local)
+            player.selectThisMac()
         } label: {
             // Not ticked while an AirPlay TV is showing the video.
             Label("This Mac", systemImage: player.output == .local && !player.isAirPlaying ? "checkmark" : "laptopcomputer")

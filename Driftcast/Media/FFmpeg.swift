@@ -70,6 +70,9 @@ enum FFmpeg {
     static var ffprobe: URL? { tool("ffprobe") }
     static var isAvailable: Bool { ffmpeg != nil && ffprobe != nil }
 
+    /// How long a canceled tool has to stop by itself before it is killed.
+    static let cancelGrace: Double = 4
+
     /// Thrown by `run` when the tool didn't finish within its time limit.
     struct TimedOut: LocalizedError {
         var tool: String
@@ -138,6 +141,13 @@ enum FFmpeg {
             }
         } onCancel: {
             run.cancel(process)
+            // A tool that doesn't act on the signal (waiting on a disk that stopped answering)
+            // kept its caller waiting for good when the run had no time limit, and ran on.
+            // After a few seconds the caller is answered as canceled and the tool killed.
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.cancelGrace) {
+                run.finish(.failure(CancellationError()))
+                if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            }
         }
     }
 

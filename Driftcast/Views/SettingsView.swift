@@ -120,7 +120,7 @@ private struct GeneralSettings: View {
         case .unknown: "Driftcast \(AppVersion.installed)"
         case .checking: "Checking for updates…"
         case .upToDate: "Driftcast \(AppVersion.installed) is the newest version"
-        case .available(let release): "Version \(release.version) is available"
+        case .available(let release): "Version \(release.name) is available"
         case .failed: "The last check couldn't reach GitHub"
         }
     }

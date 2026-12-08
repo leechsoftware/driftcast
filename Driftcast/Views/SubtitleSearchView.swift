@@ -4,7 +4,11 @@ struct SubtitleSearchView: View {
     let item: MediaItem
     @EnvironmentObject private var player: PlaybackController
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(Prefs.subtitleLanguage) private var language = "en"
+    /// The language searched in, for this sheet only: it starts as the one in Settings >
+    /// Subtitles. Until 1.1.7 build 24 the menu here was that setting itself, so looking once
+    /// for a subtitle in another language changed the language every video's subtitles were
+    /// looked up and picked in from then on, with nothing saying so.
+    @State private var language = Prefs.string(Prefs.subtitleLanguage)
     @State private var query = ""
     /// "Season 1, Episode 2" for an episode of a show, shown beside the title: the search is
     /// narrowed to it, and the title box alone didn't say so (the user's request, 2026-11-21).
@@ -105,6 +109,7 @@ struct SubtitleSearchView: View {
                     if r.isMatch { MatchTag(exact: r.hashMatch) }
                     if r.isClose { CloseTag() }
                     if r.foreignPartsOnly { ForcedTag() }
+                    if r.isMachineTranslated { MachineTag() }
                     Text(r.name)
                         .fontWeight(r.isMatch ? .semibold : .regular)
                         .lineLimit(1)
@@ -204,6 +209,22 @@ private struct ForcedTag: View {
             .background(Capsule().fill(Color.secondary.opacity(0.18)))
             .fixedSize()
             .help("Only the parts in another language, such as signs and foreign dialogue, not the whole film.")
+    }
+}
+
+/// The gray "MACHINE" beside a subtitle a machine translated, which reads worse than one a
+/// person wrote; such results are listed after a person's of the same kind.
+private struct MachineTag: View {
+    var body: some View {
+        Text("MACHINE")
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(Color.secondary.opacity(0.18)))
+            .fixedSize()
+            .help("Translated by a machine, not by a person. It may read badly.")
+            .accessibilityLabel("Machine translated")
     }
 }
 

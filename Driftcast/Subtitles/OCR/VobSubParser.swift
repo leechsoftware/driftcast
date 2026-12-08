@@ -35,14 +35,14 @@ struct VobSubParser {
         guard idxPalette.count >= 48 else {
             throw macSubtitleOCRError.invalidInputFile("The VobSub index has no 16 color palette.")
         }
-        subtitle = Subtitle(index: index, startTimestamp: timestamp, imageData: .init(), numberOfColors: 16)
+        subtitle = Subtitle(index: index, startTimestamp: timestamp, numberOfColors: 16)
         masterPalette = idxPalette
         guard offset < UInt64(buffer.count) else {
             throw macSubtitleOCRError.invalidInputFile("VobSub picture \(index) starts past the end of the .sub file.")
         }
         let unit = try Self.gatherSubpictureUnit(buffer, from: Int(offset))
-        try readSubpictureUnit(unit, timestamp: timestamp)
-        try decodeImage()
+        let imageData = try readSubpictureUnit(unit, timestamp: timestamp)
+        try keepImage(imageData)
         try decodePalette()
     }
 
@@ -104,8 +104,9 @@ struct VobSubParser {
     /// Reads the unit's control sequences: where the picture is, its colors, and when it comes on and
     /// goes off. Each sequence has a delay in units of 1024 ticks of the 90 kHz clock and points to the
     /// next; the last points to itself. The stop command is normally in the second sequence, which was
-    /// never reached before, so every DVD subtitle lasted 5 seconds or until the next one.
-    private func readSubpictureUnit(_ unit: [UInt8], timestamp: TimeInterval) throws {
+    /// never reached before, so every DVD subtitle lasted 5 seconds or until the next one. Returns the
+    /// picture's run-length data.
+    private func readSubpictureUnit(_ unit: [UInt8], timestamp: TimeInterval) throws -> Data {
         func u16(_ at: Int) -> Int { Int(unit[at]) << 8 | Int(unit[at + 1]) }
 
         let controlStart = u16(2)
@@ -113,7 +114,7 @@ struct VobSubParser {
             throw macSubtitleOCRError.invalidInputFile("VobSub picture \(subtitle.index) has no control data.")
         }
         // Image data starts after the 4 byte size and control offset; field offsets below count from there.
-        subtitle.imageData = Data(unit[4 ..< controlStart])
+        let imageData = Data(unit[4 ..< controlStart])
 
         var sequence = controlStart
         var visited = Set<Int>()
@@ -187,6 +188,7 @@ struct VobSubParser {
         else {
             throw macSubtitleOCRError.invalidInputFile("VobSub picture \(subtitle.index) has no usable size or position.")
         }
+        return imageData
     }
 
     private func decodePalette() throws {
@@ -209,13 +211,17 @@ struct VobSubParser {
         subtitle.imagePalette = palette
     }
 
-    private func decodeImage() throws {
+    /// Keeps the picture as its run-length data, which is decoded when the picture is read. It is
+    /// decoded once here too, and that copy let go: a picture whose data is damaged throws now and
+    /// is skipped, as it was while every picture was kept decoded (until 1.1.7 build 24).
+    private func keepImage(_ imageData: Data) throws {
         let rleData = RLEData(
-            data: subtitle.imageData ?? Data(),
+            data: imageData,
             width: subtitle.imageWidth ?? 0,
             height: subtitle.imageHeight ?? 0,
             evenOffset: subtitle.evenOffset ?? 0,
             oddOffset: subtitle.oddOffset ?? 0)
-        subtitle.imageData = try rleData.decodeVobSub()
+        _ = try rleData.decodeVobSub()
+        subtitle.encodedImage = EncodedPicture(byteCount: imageData.count) { try rleData.decodeVobSub() }
     }
 }

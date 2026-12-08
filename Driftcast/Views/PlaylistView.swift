@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct PlaylistView: View {
     @EnvironmentObject private var library: Library
@@ -17,6 +18,11 @@ struct PlaylistView: View {
     /// Gives the list the keyboard back when that text box closes.
     @State private var listKeyboard = ListKeyboard()
     @AppStorage(Prefs.showDetails) private var showDetails = true
+    /// Whether any of several selected videos has lost its file, asked away from the main
+    /// thread when the selection changes (`lookForMissing`), for the right-click menu.
+    @State private var missingInSelection = false
+    /// Counted up to ask again (Driftcast brought forward after the Finder).
+    @State private var missingLooks = 0
 
     var body: some View {
         if let playlist = library.selectedPlaylist {
@@ -34,6 +40,15 @@ struct PlaylistView: View {
                         _ = DraggedVideo.takePending()
                         library.move(in: playlist.id, from: $0, to: $1)
                     }
+                    // Files dragged in from the Finder land where the line is drawn, between
+                    // two rows (since 1.1.7 build 24; they went to the end of the list wherever
+                    // they were let go). Files only: a row's own drag isn't one, and stays the
+                    // list's reorder above, or goes to the sidebar. Not tried by hand yet.
+                    .onInsert(of: [UTType.fileURL]) { place, providers in
+                        DraggedVideo.loadFiles(from: providers) { urls in
+                            MainActor.assumeIsolated { _ = library.add(urls, to: playlist.id, at: place) }
+                        }
+                    }
                 }
                 .contextMenu(forSelectionType: MediaItem.ID.self) { ids in
                     contextMenu(ids, in: playlist)
@@ -48,6 +63,12 @@ struct PlaylistView: View {
                 // Not while a title is being typed: Delete then belongs to the text.
                 .onDeleteCommand { if editingID == nil { library.remove(selection, from: playlist.id) } }
                 .onChange(of: selection) { _ in showSelected() }
+                .task(id: MissingKey(selection: selection, playlist: playlist.id, looks: missingLooks)) {
+                    await lookForMissing(in: playlist)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    if selection.count > 1 { missingLooks += 1 }
+                }
                 // And the other way round: the panel went to another video by itself (the next
                 // one started, or Play was chosen on a row that wasn't selected) while the one
                 // row selected was the video it showed. The highlight goes with it; left behind,
@@ -173,6 +194,22 @@ struct PlaylistView: View {
         } else {
             EmptyStateView(title: "No Playlist Selected", systemImage: "list.bullet.rectangle")
         }
+    }
+
+    private struct MissingKey: Hashable {
+        let selection: Set<MediaItem.ID>
+        let playlist: Playlist.ID
+        let looks: Int
+    }
+
+    /// Whether any of the selected videos, when there are several, has lost its file.
+    private func lookForMissing(in playlist: Playlist) async {
+        let urls = selection.count > 1 ? playlist.items.filter { selection.contains($0.id) }.map(\.url) : []
+        guard !urls.isEmpty else { missingInSelection = false; return }
+        let any = await Task.detached(priority: .utility) {
+            urls.contains { !FileManager.default.fileExists(atPath: $0.path) }
+        }.value
+        if !Task.isCancelled { missingInSelection = any }
     }
 
     // MARK: Naming a video
@@ -315,7 +352,11 @@ struct PlaylistView: View {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(items.map(\.url)) }
             // A file that was moved or renamed in the Finder: point the row at where it is now,
             // keeping its place, its watched mark, its subtitles and its name.
-            if items.contains(where: { !$0.exists }) {
+            // One video's file is asked for here. Several were each asked for here too, on the
+            // main thread as the menu opened: a few hundred rows on a disk slow to answer held
+            // the window up (until 1.1.7 build 24). They are asked about when they are
+            // selected, away from the main thread (`lookForMissing`).
+            if items.count == 1 ? !item.exists : (ids == selection && missingInSelection) {
                 if items.count == 1 {
                     Button("Locate…") { locate(item) }
                 }
@@ -523,7 +564,9 @@ struct MediaRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     if isCurrent {
+                        // Named for VoiceOver, which read it out as "speaker wave 2 fill".
                         Image(systemName: "speaker.wave.2.fill").foregroundStyle(.tint).font(.caption)
+                            .accessibilityLabel("Now playing")
                     }
                     if let titleEditor {
                         titleEditor
@@ -580,7 +623,8 @@ struct MediaRow: View {
             do {
                 let i = try await MediaProbe.shared.probe(item.url)
                 info = i
-                if let data = await Thumbnailer.shared.poster(for: item.url, duration: i.duration) {
+                // A sound file with no cover has no frame to take (`MediaInfo.hasPicture`).
+                if i.hasPicture, let data = await Thumbnailer.shared.poster(for: item.url, duration: i.duration) {
                     poster = NSImage(data: data)
                 }
             } catch {

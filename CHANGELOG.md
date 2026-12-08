@@ -11,6 +11,15 @@ earlier versions are on the [releases page](https://github.com/leechsoftware/dri
 - **The window** widens for the wider panel and narrows again afterward.
 - **Videos that start black** show a real frame in the list and the panel, short clips too.
 - **Subtitle matching** tells apart discs ("CD1", "CD2"), countries ("The Office UK") and more cuts ("Final Cut", "Special Edition").
+- **DVD subtitle files with several languages** list each language.
+- **Picture subtitles** take far less memory while they are read.
+- **Subtitle search** reads more results and lists machine translations after people's, marked MACHINE.
+- **Episode names:** four-digit numbers ("One Piece - 1071"), files numbered inside a season's folder ("Season 1/01 - Pilot") and abbreviations ("S.H.I.E.L.D") are read.
+- **Files dropped between two rows** land there instead of at the end of the list.
+- **The details panel** shows a placeholder while a video's frame loads.
+- **Skipping several times quickly** adds up to one jump.
+- **Updates** reach you when a version is published again with fixes.
+- **The media server** answers only this Mac and the networks it is on.
 
 ### Fixes
 
@@ -34,7 +43,15 @@ earlier versions are on the [releases page](https://github.com/leechsoftware/dri
 - **Shows named with hyphens** ("the-sopranos-s01e01") join the right playlist.
 - **Export** reports a damaged watched list instead of saying nothing was played.
 - **The list's highlight** follows the details panel to the next video.
-- **Smaller fixes** to the timeline, the Previous key, the captions menu and audio delay with AirPlay.
+- **"This Mac" chosen during AirPlay** opens the AirPlay list instead of doing nothing.
+- **AirPlay turned on or off during a video** takes up that screen's audio settings.
+- **A short sleep of the Mac** no longer drops the Chromecast connection.
+- **A converter that won't stop** is ended a few seconds after its video stops.
+- **Requests arriving together after a seek** no longer each start a conversion.
+- **Right-clicking many selected videos** no longer waits on a slow disk.
+- **The language picked in Find Subtitles Online** no longer changes the one in Settings.
+- **The Details window's title** follows a Rename.
+- **Smaller fixes** to the timeline, the Previous key, the captions menu, audio delay with AirPlay, sound files' pictures and old cache files.
 
 ## 1.1.6 (2 December 2026)
 

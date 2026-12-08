@@ -86,7 +86,7 @@ enum UpdateInstaller {
 
     /// Downloads and checks a new copy. Nothing outside the staging folder is touched, and the
     /// staging folder is removed again unless a checked copy is handed back.
-    static func prepare(download source: URL, replacing app: URL, newerThan installed: String,
+    static func prepare(download source: URL, replacing app: URL, newerThan installed: String, build installedBuild: Int? = nil,
                         progress: @escaping @Sendable (Double) -> Void) async throws -> Prepared {
         try checkReplaceable(app)
         // Beside the app so that the swap is a rename on one volume, not a slow, breakable copy.
@@ -97,7 +97,7 @@ enum UpdateInstaller {
             try await download(source, to: zip, progress: progress)
             let replacement = try await unpack(zip, into: staging)
             try? FileManager.default.removeItem(at: zip)
-            try await Task.detached(priority: .userInitiated) { try verify(replacement, newerThan: installed) }.value
+            try await Task.detached(priority: .userInitiated) { try verify(replacement, newerThan: installed, build: installedBuild) }.value
             // The signature check can't be interrupted, so Cancel pressed during it is only
             // seen here; without this the unpacked copy stayed beside the app for good.
             try Task.checkCancellation()
@@ -170,7 +170,7 @@ enum UpdateInstaller {
     }
 
     /// The checks that make it safe to run what was downloaded.
-    static func verify(_ app: URL, newerThan installed: String) throws {
+    static func verify(_ app: URL, newerThan installed: String, build installedBuild: Int? = nil) throws {
         guard let bundle = Bundle(url: app), let info = bundle.infoDictionary,
               bundle.bundleIdentifier == "com.leechsoftware.driftcast" else { throw Failure.wrongApp }
 
@@ -181,7 +181,9 @@ enum UpdateInstaller {
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
         guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else { throw Failure.notSigned }
 
-        guard AppVersion.isNewer(info["CFBundleShortVersionString"] as? String ?? "0", than: installed) else { throw Failure.notNewer }
+        // Newer by its version, or the same version in a later build (`AppVersion.isNewer`).
+        guard AppVersion.isNewer(info["CFBundleShortVersionString"] as? String ?? "0", build: (info["CFBundleVersion"] as? String).flatMap { Int($0) },
+                                 than: installed, build: installedBuild) else { throw Failure.notNewer }
         if let minimum = info["LSMinimumSystemVersion"] as? String {
             let parts = AppVersion.components(minimum)
             let needed = OperatingSystemVersion(majorVersion: parts.first ?? 0, minorVersion: parts.count > 1 ? parts[1] : 0, patchVersion: parts.count > 2 ? parts[2] : 0)
@@ -252,6 +254,10 @@ enum UpdateInstaller {
         NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String
     }
 
+    static func build(of app: URL) -> Int? {
+        (NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleVersion"] as? String).flatMap { Int($0) }
+    }
+
     // MARK: After the swap
 
     /// An update handed to the swap script. It is remembered until the next launch, which is
@@ -266,8 +272,11 @@ enum UpdateInstaller {
         var download: URL?
         /// Added 2026-12-04; a record kept by an earlier version has none.
         var diskImage: URL?
+        /// The build that was to be put in (since 1.1.7 build 24), which is all that tells a
+        /// swap that worked from one that didn't when both copies have one version.
+        var build: Int?
 
-        var release: AppRelease { AppRelease(version: version, page: page, download: download, diskImage: diskImage) }
+        var release: AppRelease { AppRelease(version: version, build: build, page: page, download: download, diskImage: diskImage) }
     }
 
     enum AfterSwap: Equatable {
@@ -281,11 +290,11 @@ enum UpdateInstaller {
         case otherCopy
     }
 
-    static func afterSwap(_ pending: PendingSwap, running version: String, at bundle: URL) -> AfterSwap {
+    static func afterSwap(_ pending: PendingSwap, running version: String, build: Int? = nil, at bundle: URL) -> AfterSwap {
         let expected = URL(fileURLWithPath: pending.app).standardizedFileURL
         let here = bundle.standardizedFileURL
         if here.path == expected.path {
-            return AppVersion.isNewer(pending.version, than: version) ? .notInstalled : .installed
+            return AppVersion.isNewer(pending.version, build: pending.build, than: version, build: build) ? .notInstalled : .installed
         }
         let folder = here.deletingLastPathComponent()
         if isStagingFolder(folder), folder.deletingLastPathComponent().path == expected.deletingLastPathComponent().path {

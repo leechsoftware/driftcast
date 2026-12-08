@@ -6,10 +6,20 @@ struct SubtitleCue: Sendable, Hashable {
     var text: String
 }
 
-/// A subtitle the user can pick: a stream inside the file, or a separate file.
+/// A subtitle the user can pick: a stream inside the file, or a separate file. `track` is set for
+/// one language of a VobSub index (.idx) that holds several, each of which is a choice of its own;
+/// until 1.1.7 build 24 such an index was a single choice that read only the language its `langidx:` line
+/// names (or the first), and the others couldn't be had. The URL is the file's in every case.
 enum SubtitleChoice: Hashable, Identifiable, Sendable {
     case embedded(MediaInfo.Subtitle)
-    case external(URL)
+    case external(URL, track: IndexTrack? = nil)
+
+    /// One language of a VobSub index: its place among the index's languages, counting from 0
+    /// (`VobSubIDX.languages(in:)`), and the code its `id:` line gives.
+    struct IndexTrack: Hashable, Sendable {
+        var number: Int
+        var language: String?
+    }
 
     static let externalTextExtensions: Set<String> = ["srt", "ass", "ssa", "vtt", "smi", "sami"]
     static let externalPictureExtensions: Set<String> = ["idx", "sup"]
@@ -17,28 +27,40 @@ enum SubtitleChoice: Hashable, Identifiable, Sendable {
     var id: String {
         switch self {
         case .embedded(let s): return "embedded-\(s.index)"
-        case .external(let url): return "external-\(url.path)"
+        // A file that is one choice keeps the id it always had: the subtitle picked for a video and
+        // the text OCR has kept for it are both found by it.
+        case .external(let url, let track): return "external-\(url.path)" + (track.map { "#\($0.number)" } ?? "")
         }
+    }
+
+    /// The separate file the choice is read from, nil for a stream inside the video. The languages of
+    /// one VobSub index all have the same file.
+    var externalFile: URL? {
+        if case .external(let url, _) = self { return url }
+        return nil
     }
 
     var isPicture: Bool {
         switch self {
         case .embedded(let s): return s.isPicture
-        case .external(let url): return Self.externalPictureExtensions.contains(url.pathExtension.lowercased())
+        case .external(let url, _): return Self.externalPictureExtensions.contains(url.pathExtension.lowercased())
         }
     }
 
     var isForced: Bool {
         switch self {
         case .embedded(let s): return s.isForced
-        case .external(let url): return Self.isForcedName(url)
+        case .external(let url, _): return Self.isForcedName(url)
         }
     }
 
     var language: String? {
         switch self {
         case .embedded(let s): return s.language
-        case .external(let url): return Self.languageInName(url)
+        case .external(let url, let track):
+            // A language of an index is the one its section names, whatever the file is called.
+            if let track { return track.language }
+            return Self.languageInName(url)
         }
     }
 
@@ -151,9 +173,11 @@ enum SubtitleChoice: Hashable, Identifiable, Sendable {
             if s.isForced { parts.append("Forced") }
             if let t = s.title, !t.isEmpty, !parts.contains(t) { parts.append(t) }
             return parts.joined(separator: " · ")
-        case .external(let url):
+        case .external(let url, let track):
             var parts: [String] = [Lang.name(language) ?? url.deletingPathExtension().lastPathComponent]
             parts.append(url.pathExtension.uppercased())
+            // Languages of one index that have no name would all read alike without their number.
+            if let track, Lang.name(language) == nil { parts.append("Track \(track.number + 1)") }
             if isForced { parts.append("Forced") }
             parts.append("External")
             return parts.joined(separator: " · ")
@@ -191,9 +215,18 @@ enum SubtitleChoice: Hashable, Identifiable, Sendable {
         var seen = Set<URL>()
         for url in externalFiles(near: item.url) + item.extraSubtitles where !seen.contains(url) {
             seen.insert(url)
-            if FileManager.default.fileExists(atPath: url.path) { choices.append(.external(url)) }
+            if FileManager.default.fileExists(atPath: url.path) { choices += Self.choices(forFile: url) }
         }
         return choices
+    }
+
+    /// The choices one subtitle file gives: itself, or for a VobSub index that holds several
+    /// languages, each of them, which the index file is read to find out. An index with one
+    /// language, or one that can't be read, is the single choice it was until 1.1.7 build 24, with the same id.
+    static func choices(forFile url: URL) -> [SubtitleChoice] {
+        guard url.pathExtension.lowercased() == "idx", let languages = VobSubIDX.languages(at: url),
+              languages.count > 1 else { return [.external(url)] }
+        return languages.enumerated().map { .external(url, track: IndexTrack(number: $0.offset, language: $0.element)) }
     }
 
     /// Subtitle files that belong to the video: beside it with its name (`isSidecarName`), and in a
@@ -393,7 +426,7 @@ actor SubtitleLoader {
         // With the file's date in the key, a subtitle fixed or replaced while Driftcast is open is read
         // again the next time it is chosen, instead of its old cues being served until a relaunch.
         let source: URL
-        if case .external(let url) = choice { source = url } else { source = media }
+        if case .external(let url, _) = choice { source = url } else { source = media }
         let modified = (try? FileManager.default.attributesOfItem(atPath: source.path)[.modificationDate] as? Date)?
             .timeIntervalSince1970 ?? 0
         let key = choice.id + "|" + media.path + "|\(modified)"
@@ -412,7 +445,7 @@ actor SubtitleLoader {
                 found = WebVTT.parse(String(decoding: try await FFmpeg.run(exe, retry), as: UTF8.self))
             }
             cues = found
-        case .external(let url):
+        case .external(let url, _):
             let data = try Data(contentsOf: url)
             guard let text = SubtitleText.decode(data, language: choice.language) else {
                 throw FFmpegError.failed("\(url.lastPathComponent) isn't a text file Driftcast can read.")

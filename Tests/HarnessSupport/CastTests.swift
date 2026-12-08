@@ -386,6 +386,86 @@ private final class Box<T> {
         t.disconnect()
     }
 
+    // The poster's hold: loaded with autoplay off, reported as starting (not paused), and PLAY
+    // sent by itself when the hold ends.
+    do {
+        let rx = FakeReceiver()
+        let (t, statuses) = makeTarget(rx)
+        _ = run { try await t.load(request(hold: 2.5)) }
+        // The player is asked how it is doing about once a second. (Statuses that carry only
+        // the TV's volume say "idle" and are left out.)
+        spin(2) { statuses.value.contains { $0.state != .idle } }
+        let during = statuses.value.map(\.state).filter { $0 != .idle }
+        check(rx.sent("LOAD").first?["autoplay"] as? Bool == false && rx.sent("PLAY").isEmpty
+              && during.contains(.buffering) && !during.contains(.paused) && !during.contains(.playing),
+              "Cast poster hold loads with autoplay off and reports starting, not paused (\(during))")
+        spin(4) { !rx.sent("PLAY").isEmpty }
+        spin(1.5) { statuses.value.last?.state == .playing }
+        check(rx.sent("PLAY").count == 1 && statuses.value.last?.state == .playing,
+              "and PLAY is sent once when the hold ends (\(rx.sent("PLAY").count) PLAY, \(String(describing: statuses.value.last?.state)))")
+        t.disconnect()
+    }
+
+    // Pause pressed while the poster is up (fixed in 1.1.7): the hold ends there, no PLAY
+    // undoes the pause, and it is reported as paused.
+    do {
+        let rx = FakeReceiver()
+        let (t, statuses) = makeTarget(rx)
+        _ = run { try await t.load(request(hold: 0.8)) }
+        spin(0.2)
+        t.pause()
+        spin(2)
+        check(rx.sent("PAUSE").count == 1 && rx.sent("PLAY").isEmpty && statuses.value.last?.state == .paused,
+              "Cast Pause during the poster hold stays paused (\(rx.sent("PLAY").count) PLAY, \(String(describing: statuses.value.last?.state)))")
+        t.play()
+        spin(1.5) { statuses.value.last?.state == .playing }
+        check(rx.sent("PLAY").count == 1 && statuses.value.last?.state == .playing, "and Play then starts it")
+        t.disconnect()
+    }
+
+    // Seek and the stream's commands name the media session; a place before the start is 0.
+    do {
+        let rx = FakeReceiver()
+        let (t, _) = makeTarget(rx)
+        _ = run { try await t.load(request()) }
+        t.seek(to: 95.5)
+        t.seek(to: -4)
+        spin(1) { rx.sent("SEEK").count == 2 }
+        let seeks = rx.sent("SEEK")
+        check(seeks.count == 2 && seeks.first?["currentTime"] as? Double == 95.5 && seeks.last?["currentTime"] as? Double == 0
+              && seeks.allSatisfy { $0["mediaSessionId"] as? Int == rx.mediaSession },
+              "Cast SEEK carries the place and the media session, never a place before the start (\(seeks.map { $0["currentTime"] ?? "-" }))")
+        t.stop()
+        spin(0.5)
+        t.seek(to: 10)
+        spin(0.5)
+        check(rx.sent("SEEK").count == 2, "and nothing is sought once the video has been stopped (\(rx.sent("SEEK").count) SEEK)")
+        t.disconnect()
+    }
+
+    // The link is asked "still there?" every 5 seconds and the answers keep it: nothing is
+    // dropped or remade while the receiver answers.
+    do {
+        let rx = FakeReceiver()
+        let (t, statuses) = makeTarget(rx)
+        _ = run { try await t.load(request()) }
+        spin(7) { rx.sent("PING").count >= 1 }
+        check(rx.sent("PING").count >= 1 && rx.links.count == 1 && !rx.link.closed
+              && !statuses.value.contains { $0.error != nil },
+              "Cast heartbeat pings the receiver and an answering link is kept (\(rx.sent("PING").count) PING, \(rx.links.count) connection)")
+        t.disconnect()
+    }
+
+    // What a heartbeat makes of the time this Mac slept (1.1.7 build 24).
+    do {
+        let late = CastTarget.afterSleep(of: 2), lid = CastTarget.afterSleep(of: 24), night = CastTarget.afterSleep(of: 3600)
+        check(!late.fresh && !late.woke, "Cast sleep rule: a timer a couple of seconds late changes nothing")
+        check(lid.fresh && !lid.woke,
+              "Cast sleep rule: a sleep of 20 to 30 seconds gives the link its 25 seconds afresh, and a link lost then is still remade")
+        check(night.fresh && night.woke, "Cast sleep rule: a long sleep does too, and a link found dead after it waits for Play")
+        check(!CastTarget.afterSleep(of: 0).fresh && !CastTarget.afterSleep(of: -0.2).fresh, "Cast sleep rule: no sleep, no allowance")
+    }
+
     // A LOAD the player gives up on, having fetched nothing from this Mac, names the likely cause.
     do {
         let rx = FakeReceiver()

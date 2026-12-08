@@ -47,7 +47,7 @@ actor PictureSubtitleOCR {
         case .embedded(let s):
             guard ["mkv", "mks", "mk3d"].contains(media.pathExtension.lowercased()) else { return false }
             return s.codec == "hdmv_pgs_subtitle" || s.codec == "dvd_subtitle"
-        case .external(let url):
+        case .external(let url, _):
             return ["sup", "idx", "sub"].contains(url.pathExtension.lowercased())
         }
     }
@@ -61,7 +61,7 @@ actor PictureSubtitleOCR {
 
     private static func cacheFile(for choice: SubtitleChoice, media: URL) -> URL {
         let source: URL
-        if case .external(let u) = choice { source = u } else { source = media }
+        if case .external(let u, _) = choice { source = u } else { source = media }
         // From the file system each time: a URL keeps resource values it has read, so a file replaced
         // while the app runs could keep its old date and with it the old reading.
         let mtime = ((try? FileManager.default.attributesOfItem(atPath: source.path))?[.modificationDate] as? Date)?
@@ -169,13 +169,14 @@ actor PictureSubtitleOCR {
         var trackLanguage: String? = choice.language
 
         switch choice {
-        case .external(let url):
+        case .external(let url, let track):
             let ext = url.pathExtension.lowercased()
             if ext == "sup" {
                 subtitles = try PGS(url).subtitles
             } else {
                 let base = url.deletingPathExtension()
-                let vob = try VobSub(base.appendingPathExtension("sub"), base.appendingPathExtension("idx"))
+                let vob = try VobSub(base.appendingPathExtension("sub"), base.appendingPathExtension("idx"),
+                                     track: track?.number)
                 subtitles = vob.subtitles
                 trackLanguage = vob.language ?? trackLanguage
             }

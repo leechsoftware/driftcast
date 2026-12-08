@@ -77,8 +77,11 @@ struct PGS {
         var composition: Composition?
         /// The picture on screen, until the next composition ends it.
         var shown: Subtitle?
-        /// Decoded bytes kept so far, against `PictureLimits.trackBytes`.
-        var decodedBytes = 0
+        /// That picture decoded, to tell whether the next display set shows the same one again. It is
+        /// the one decoded picture held while the stream is read.
+        var shownImage: Data?
+        /// Run-length bytes kept so far, against `PictureLimits.trackBytes`.
+        var keptBytes = 0
 
         segments: while offset + pgsHeaderLength <= buffer.count {
             if Task.isCancelled {
@@ -142,8 +145,8 @@ struct PGS {
                 guard let current = composition, !current.placements.isEmpty else { continue }
                 guard let palette = palettes[current.paletteID] ?? palettes.values.first else { continue }
                 do {
-                    guard let subtitle = try picture(for: current, objects: objects, palette: palette) else { continue }
-                    if let shown, shown.endTimestamp == current.time, shown.imageData == subtitle.imageData,
+                    guard let (subtitle, image) = try picture(for: current, objects: objects, palette: palette) else { continue }
+                    if let shown, shown.endTimestamp == current.time, shownImage == image,
                        shown.imageWidth == subtitle.imageWidth {
                         // The same picture again (a palette change in a fade, or a set repeated for
                         // seeking): one cue, drawn with the more opaque of the two palettes.
@@ -154,18 +157,19 @@ struct PGS {
                         continue
                     }
                     // Objects stay until an epoch starts, so a stream can show one large object again
-                    // and again, each a fresh decode kept as its own picture: stop there, keeping
-                    // what was read, rather than run out of memory (2026-12-04).
-                    let size = subtitle.imageData?.count ?? 0
+                    // and again, each kept as its own picture: stop there, keeping what was read,
+                    // rather than run out of memory (2026-12-04).
+                    let size = subtitle.encodedImage?.byteCount ?? 0
                     guard subtitles.count < PictureLimits.trackPictures,
-                          decodedBytes + size <= PictureLimits.trackBytes else {
+                          keptBytes + size <= PictureLimits.trackBytes else {
                         let kept = subtitles.count
                         logger.warning("PGS: stopping at \(current.time) after \(kept) pictures, more than any real track holds")
                         break segments
                     }
-                    decodedBytes += size
+                    keptBytes += size
                     subtitles.append(subtitle)
                     shown = subtitle
+                    shownImage = image
                 } catch {
                     logger.warning("PGS: skipping the picture at \(current.time): \(String(describing: error))")
                 }
@@ -206,8 +210,15 @@ struct PGS {
     /// The picture a composition shows: its one object, or several drawn together where the composition
     /// places them, so a top and a bottom line are read as one subtitle. Nil when none of its objects
     /// has arrived.
-    private func picture(for composition: Composition, objects: [Int: ODS], palette: PDS) throws -> Subtitle? {
-        var pieces: [(x: Int, y: Int, width: Int, height: Int, pixels: Data)] = []
+    ///
+    /// The subtitle keeps the objects as they came, run-length encoded, and draws them when its
+    /// picture is read. Until 1.1.7 build 24 it kept the drawn picture. They are still drawn once here, and
+    /// that drawing is handed back beside the subtitle rather than kept in it: it gives the picture's
+    /// size, a picture that can't be decoded throws now and is skipped as before, and the caller
+    /// compares it with the picture on screen.
+    private func picture(for composition: Composition, objects: [Int: ODS],
+                         palette: PDS) throws -> (subtitle: Subtitle, image: Data)? {
+        var parts: [(placement: Placement, object: ODS)] = []
         var piecesBytes = 0
         for placement in composition.placements {
             guard let object = objects[placement.objectID] else { continue }
@@ -216,6 +227,31 @@ struct PGS {
             // The objects drawn so far are kept; the rest of an outsized composition isn't decoded.
             guard piecesBytes + width * height <= Self.maximumCompositionBytes else { break }
             piecesBytes += width * height
+            parts.append((placement, object))
+        }
+        let clear = transparentIndex(in: palette.palette)
+        guard let drawn = try Self.draw(parts, clear: clear) else { return nil }
+        let encoded = EncodedPicture(byteCount: parts.reduce(0) { $0 + $1.object.encodedLength }) { [parts] in
+            try Self.draw(parts, clear: clear)?.image ?? Data()
+        }
+        let subtitle = Subtitle(
+            index: subtitles.count + 1,
+            startTimestamp: composition.time,
+            imageWidth: drawn.width,
+            imageHeight: drawn.height,
+            encodedImage: encoded,
+            imagePalette: palette.palette,
+            numberOfColors: 256)
+        return (subtitle, drawn.image)
+    }
+
+    /// Decodes a composition's objects and, when there are several, puts them on one canvas, the space
+    /// between them filled with `clear`. Nil when none of them has a picture.
+    private static func draw(_ parts: [(placement: Placement, object: ODS)],
+                             clear: UInt8?) throws -> (width: Int, height: Int, image: Data)? {
+        var pieces: [(x: Int, y: Int, width: Int, height: Int, pixels: Data)] = []
+        for (placement, object) in parts {
+            let width = object.objectWidth, height = object.objectHeight
             var pixels = try object.decodeRLEData()
             guard width > 0, height > 0, pixels.count >= width * height else { continue }
             var piece = (x: placement.x, y: placement.y, width: width, height: height, pixels: pixels)
@@ -235,7 +271,7 @@ struct PGS {
         guard let first = pieces.first else { return nil }
 
         var width = first.width, height = first.height, image = first.pixels
-        if pieces.count > 1, let clear = transparentIndex(in: palette.palette) {
+        if pieces.count > 1, let clear {
             let left = pieces.map(\.x).min()!, top = pieces.map(\.y).min()!
             let right = pieces.map { $0.x + $0.width }.max()!, bottom = pieces.map { $0.y + $0.height }.max()!
             let canvasWidth = right - left, canvasHeight = bottom - top
@@ -254,14 +290,7 @@ struct PGS {
                 image = Data(canvas)
             }
         }
-        return Subtitle(
-            index: subtitles.count + 1,
-            startTimestamp: composition.time,
-            imageWidth: width,
-            imageHeight: height,
-            imageData: image,
-            imagePalette: palette.palette,
-            numberOfColors: 256)
+        return (width, height, image)
     }
 
     /// A palette entry that is fully transparent, to fill the space between objects with.

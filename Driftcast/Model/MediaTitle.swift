@@ -105,17 +105,18 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
         Marker(#"\bSeason\s*(\d{1,2})\b.*?\b(?:Episode|Ep|E)\s*(\d{1,3})\b"#, season: 1, episode: 2),
         Marker(#"\b(?:Episode|Ep)\s*#?(\d{1,4})\b"#, episode: 1),
         // "Show E03", and the "Show - 03" of fan releases, which `SeriesName` already groups.
-        // Two or three digits, so "Concert - 2019" and "Rocky - 2" are left alone, and only at
-        // the end of the name or before a bracket, a version or a picture size, so "Party - 12
-        // 05 2023" (a date) is too.
-        Marker(#"\bE(\d{2,3})\b"#, episode: 1),
-        Marker(#"\s[-–]\s*(\d{2,3})(?=$|\s*[\[\(]|v\d|\s+[-–]\s|\s+\d{3,4}[pi]\b)"#, episode: 1),
+        // Two to four digits, never four that could be a year, so "Concert - 2019" and "Rocky
+        // - 2" are left alone, and only at the end of the name or before a bracket, a version
+        // or a picture size, so "Party - 12 05 2023" (a date) is too. Four digits since 1.1.7
+        // build 24: "One Piece - 1071" was a film called that.
+        Marker(#"\bE(\d{2,4})\b"#, episode: 1),
+        Marker(#"\s[-–]\s*((?!(?:19[2-9]\d|20\d\d)(?!\d))\d{2,4})(?=$|\s*[\[\(]|v\d|\s+[-–]\s|\s+\d{3,4}[pi]\b)"#, episode: 1),
         // "[VCB-Studio] Show [01][Ma10p_1080p][x265_flac]": a number of one to three digits in
         // square brackets after the title, with nothing else saying which episode it is, the
         // way fan releases write it (2026-12-04). Last, so any other marker comes first. Its
         // season is left unsaid, as with "Show - 03", and is looked up as season 1. A year
-        // ("[2019]") has four digits and stays one.
-        Marker(#"\s*\[(\d{1,3})(?:v\d{1,2})?\](?=\s*$|\s*[\[\(])"#, episode: 1),
+        // ("[2019]") stays one; other numbers of four digits are episodes too ("[1071]").
+        Marker(#"\s*\[((?!(?:19[2-9]\d|20\d\d)\])\d{1,4})(?:v\d{1,2})?\](?=\s*$|\s*[\[\(])"#, episode: 1),
     ]
 
     /// The markers a name can start with, its show's name left to the folder it is in
@@ -171,11 +172,28 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
     /// no such folder (the file is in Downloads, or at the top of a disk), the name as it is.
     static func fullName(of url: URL) -> String {
         let name = url.deletingPathExtension().lastPathComponent
-        guard let marker = leadingMarker(name), let (show, folderSeason) = folderShow(of: url) else { return name }
+        guard let marker = leadingMarker(name) else { return numberedInSeason(name, at: url) ?? name }
+        guard let (show, folderSeason) = folderShow(of: url) else { return name }
         let season = marker.hasSeason ? "" : folderSeason.map { "Season \($0) " } ?? ""
         let whole = "\(show) \(season)\(name)"
         // "Star Wars/Episode 4 A New Hope 1977.mkv" is still a film, and keeps its own name.
         return parse(fileName: whole).isEpisode ? whole : name
+    }
+
+    /// A name that starts with a bare number, in a folder that says the season: "Breaking
+    /// Bad/Season 1/01 - Pilot.mkv" is "Breaking Bad S01E01 - Pilot", and "Show/Season 2/5.mkv"
+    /// "Show S02E05" (since 1.1.7 build 24; such a file was a film called "01 - Pilot"). One
+    /// to three digits, then the end of the name or a space, dot, underscore or hyphen with no
+    /// digit after it, so a date ("01-02-2024") and "2001 A Space Odyssey" are left alone.
+    /// Only with a season's folder: anywhere else a number at the front says nothing.
+    private static let leadingNumber = try! NSRegularExpression(pattern: #"^(\d{1,3})(?=$|[\s._-]+(?!\d))"#)
+
+    private static func numberedInSeason(_ name: String, at url: URL) -> String? {
+        guard let m = leadingNumber.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+              let digits = Range(m.range(at: 1), in: name), let episode = Int(name[digits]),
+              let (show, folderSeason) = folderShow(of: url), let season = folderSeason else { return nil }
+        let whole = "\(show) S\(String(format: "%02d", season))E\(String(format: "%02d", episode))\(name[digits.upperBound...])"
+        return parse(fileName: whole).isEpisode ? whole : nil
     }
 
     /// Whether a file name starts with an episode's number ("S01E01 - Pilot", "1x01", "E05"):
@@ -394,7 +412,7 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
             let bare = String(s[r]).trimmingCharacters(in: CharacterSet(charactersIn: " []"))
             let inside = SeriesName.normalize(bare)
             let marksEpisode = episodeMarkers.contains { $0.pattern.firstMatch(in: inside, range: NSRange(inside.startIndex..., in: inside)) != nil }
-                || bare.range(of: #"^\d{1,3}(?:v\d{1,2})?$"#, options: [.regularExpression, .caseInsensitive]) != nil
+                || bare.range(of: #"^\d{1,4}(?:v\d{1,2})?$"#, options: [.regularExpression, .caseInsensitive]) != nil
             let whole = NSRange(inside.startIndex..., in: inside)
             let isYear = yearPattern.firstMatch(in: inside, range: whole)?.range == whole
             guard s[..<r.lowerBound].contains(where: \.isLetter), !marksEpisode, !isYear else { break }

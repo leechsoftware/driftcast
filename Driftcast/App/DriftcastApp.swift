@@ -13,6 +13,8 @@ struct DriftcastApp: App {
         // reads the playlists (see SingleCopy). If it stays, this one leaves instead.
         if !SingleCopy.takeOver() { exit(0) }
         StreamSession.cleanTemporaryFiles()
+        // Keyframe lists of videos long gone, a while after launch and out of its way.
+        DispatchQueue.global(qos: .background).asyncAfter(deadline: .now() + 20) { KeyframeIndex.prune() }
         MediaServer.shared.start()
         let library = Library()
         let player = PlaybackController(library: library)
@@ -20,6 +22,7 @@ struct DriftcastApp: App {
         _discovery = StateObject(wrappedValue: CastDiscovery())
         _player = StateObject(wrappedValue: player)
         AppDelegate.player = player
+        PlaybackController.showAirPlayList = { AirPlayPicker.shared.presentSoon() }
         AppDelegate.library = library
     }
 
@@ -284,7 +287,7 @@ struct OutputCommands: Commands {
     var body: some Commands {
         CommandMenu("Output") {
             Toggle("This Mac", isOn: Binding(get: { player.output == .local && !player.isAirPlaying },
-                                             set: { if $0 { player.selectOutput(.local) } }))
+                                             set: { if $0 { player.selectThisMac() } }))
             Button("Apple TV or AirPlay TV…") {
                 player.selectOutput(.local)
                 AirPlayPicker.shared.presentSoon(openVideoWindow: player.nowPlaying == nil ? nil : { player.showVideoWindow() })

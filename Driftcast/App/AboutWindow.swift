@@ -52,7 +52,7 @@ struct AboutView: View {
         case .unknown: return nil
         case .checking: return "Checking GitHub\u{2026}"
         case .upToDate: return "You have the newest version"
-        case .available(let release): return "Version \(release.version) is available"
+        case .available(let release): return "Version \(release.name) is available"
         case .failed: return "Couldn't reach GitHub"
         }
     }

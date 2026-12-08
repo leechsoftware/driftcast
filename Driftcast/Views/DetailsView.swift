@@ -37,6 +37,9 @@ struct DetailsView: View {
     /// narrow the panel and widen it again.
     @State private var showsFrame = false
     @State private var still: NSImage?
+    /// A frame is being taken from the file for the top of the panel: its place shows that
+    /// one is coming, in the frame's own shape.
+    @State private var takingFrame = false
     /// True when an episode's picture was asked for and didn't come.
     @State private var stillLoadFailed = false
     @State private var info: MediaInfo?
@@ -350,6 +353,19 @@ struct DetailsView: View {
             if !episodeHasPicture { picture(poster) }
         } else if episodeHasPicture {
             EmptyView()
+        } else if takingFrame, let shape = frameShape {
+            // The frame's place while it is taken from the file (a second or two; longer from
+            // a slow disk), in its shape and with the picture's own limits, so the panel
+            // doesn't jump when it comes. Until 1.1.7 build 24 the film icon below stood
+            // here meanwhile, which is also what a video with nothing to show keeps.
+            ZStack {
+                RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+                ProgressView().controlSize(.small)
+            }
+            .aspectRatio(shape, contentMode: .fit)
+            .frame(maxWidth: .infinity)
+            .frame(maxHeight: 300)
+            .accessibilityLabel("Loading a picture from the video")
         } else {
             ZStack {
                 RoundedRectangle(cornerRadius: 8).fill(.quaternary)
@@ -357,6 +373,12 @@ struct DetailsView: View {
             }
             .frame(height: 150)
         }
+    }
+
+    /// The video's picture as wide to tall, once the file has been read.
+    private var frameShape: CGFloat? {
+        guard let v = info?.video, v.width > 0, v.height > 0 else { return nil }
+        return CGFloat(v.width) / CGFloat(v.height)
     }
 
     private func picture(_ image: NSImage) -> some View {
@@ -537,6 +559,7 @@ struct DetailsView: View {
     private func load(_ item: MediaItem, refresh: Bool = false) async {
         if !refresh {
             details = nil; poster = nil; posterIsCapture = false; still = nil; stillLoadFailed = false; info = nil; infoError = nil; fileChoices = []
+            takingFrame = false
             parsed = nil   // or the last video's name headed this one until its own was read
             captionsWantedUntil = .distantPast   // another video: its panel starts at rest
         }
@@ -567,8 +590,15 @@ struct DetailsView: View {
         // The file read first, so the frame is taken where the list's is, about 10% in. Twice
         // the list's size: the panel shows it up to about 390 points wide.
         await probe
-        if poster == nil, let data = await Thumbnailer.shared.poster(for: item.url, duration: info?.duration ?? 0, width: 800) {
-            if isShowing(item), poster == nil { poster = NSImage(data: data); posterIsCapture = poster != nil }
+        // Not for a sound file with no cover, which has no frame (`MediaInfo.hasPicture`); a
+        // file that couldn't be read is still tried.
+        if poster == nil, isShowing(item), info?.hasPicture != false {
+            takingFrame = true
+            let data = await Thumbnailer.shared.poster(for: item.url, duration: info?.duration ?? 0, width: 800)
+            if isShowing(item) {
+                takingFrame = false
+                if poster == nil, let data { poster = NSImage(data: data); posterIsCapture = poster != nil }
+            }
         }
         if isShowing(item) { showsFrame = frameWantsRoom }
     }
@@ -878,7 +908,7 @@ struct SubtitleSection: View {
                             .fixedSize()
                         // For a subtitle file added to the video (from OpenSubtitles or the
                         // disk) that isn't in sync: off alone left it attached for good.
-                        if case .external(let file)? = shown, player.removableSubtitles(for: current).contains(file) {
+                        if case .external(let file, _)? = shown, player.removableSubtitles(for: current).contains(file) {
                             Button("Remove") {
                                 player.removeSubtitleFile(file, from: current)
                                 userPicked = false

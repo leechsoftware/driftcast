@@ -100,6 +100,31 @@ actor KeyframeIndex {
         return dir
     }
 
+    /// How long a list nobody has read is kept, and how many lists at most.
+    static let keptUnread: TimeInterval = 120 * 24 * 3600
+    static let keptLists = 3000
+
+    /// Takes out the lists that haven't been read for `keptUnread`, and beyond `keptLists`
+    /// the ones read longest ago. A list is kept under its video's path and date, so one for
+    /// a video since deleted, moved, renamed or saved again was never read again and never
+    /// removed: the folder only grew (until 1.1.7 build 24). A list's own date says when it
+    /// was last read (`keyframes` sets it). Returns how many went. Run once at launch, away
+    /// from the main thread; a list taken out by mistake is only read from its video again.
+    @discardableResult
+    nonisolated static func prune(_ folder: URL? = nil, now: Date = Date(), unread: TimeInterval = keptUnread, most: Int = keptLists) -> Int {
+        let fm = FileManager.default
+        let files = (try? fm.contentsOfDirectory(at: folder ?? directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        var lists: [(file: URL, read: Date)] = files.filter { $0.pathExtension == "json" }.map {
+            ($0, (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast)
+        }
+        lists.sort { $0.read > $1.read }
+        var removed = 0
+        for (n, list) in lists.enumerated() where n >= most || now.timeIntervalSince(list.read) > unread {
+            if (try? fm.removeItem(at: list.file)) != nil { removed += 1 }
+        }
+        return removed
+    }
+
     /// The file one version of a video's keyframes are kept in, by its path, its date (a file
     /// replaced under the same name is read again) and the stream.
     nonisolated static func cacheFile(for url: URL, streamIndex: Int) -> URL {
@@ -132,6 +157,8 @@ actor KeyframeIndex {
         if scans[key] == nil {
             if let data = try? Data(contentsOf: file), let cached = try? JSONDecoder().decode([Double].self, from: data) {
                 memory[key] = cached
+                // Read today: `prune` keeps the lists read lately.
+                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: file.path)
                 return cached
             }
             guard let exe = FFmpeg.ffprobe else { throw FFmpegError.notFound }

@@ -50,6 +50,10 @@ struct OpenSubtitlesClient {
         var sharedTags = 0
         /// Only the foreign-language parts (forced subtitles), not the whole film.
         var foreignPartsOnly = false
+        /// Translated by a machine, not written by a person (OpenSubtitles' `ai_translated` and
+        /// `machine_translated`). Since 1.1.7 build 24; a result kept by an earlier build has none.
+        var machineTranslated: Bool?
+        var isMachineTranslated: Bool { machineTranslated == true }
 
         /// Made for this file or its release, so it should be in sync.
         var isMatch: Bool { hashMatch || releaseMatch }
@@ -227,12 +231,52 @@ struct OpenSubtitlesClient {
         if !query.isEmpty { items.append(URLQueryItem(name: "query", value: query.lowercased())) }
         if let season { items.append(URLQueryItem(name: "season_number", value: String(season))) }
         if let episode { items.append(URLQueryItem(name: "episode_number", value: String(episode))) }
-        items.sort { $0.name < $1.name }
-        var comps = URLComponents(url: base.appendingPathComponent("subtitles"), resolvingAgainstBaseURL: false)!
-        comps.queryItems = items
-        // The API redirects %20 to +, so go straight there.
-        comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "%20", with: "+")
-        let json = try await perform(makeRequest(comps.url!))
+        func address(page: Int) -> URL {
+            // The first page is asked for as before, with no page named.
+            var all = items
+            if page > 1 { all.append(URLQueryItem(name: "page", value: String(page))) }
+            all.sort { $0.name < $1.name }
+            var comps = URLComponents(url: base.appendingPathComponent("subtitles"), resolvingAgainstBaseURL: false)!
+            comps.queryItems = all
+            // The API redirects %20 to +, so go straight there.
+            comps.percentEncodedQuery = comps.percentEncodedQuery?.replacingOccurrences(of: "%20", with: "+")
+            return comps.url!
+        }
+        let json = try await perform(makeRequest(address(page: 1)))
+        var found = Self.results(in: json, videoName: videoName)
+        // A much-subtitled film has more results than one answer holds, in no order that puts
+        // this copy's first, and only the first page was read (until 1.1.7 build 24): the one
+        // made for this release could be on the second and never seen. Up to `maxPages` now.
+        // A later page that can't be had leaves the pages there are.
+        let pages = Self.pagesToRead(json)
+        if pages > 1 {
+            for page in 2...pages {
+                try Task.checkCancellation()
+                guard let more = try? await perform(makeRequest(address(page: page))) else { break }
+                found += Self.results(in: more, videoName: videoName)
+            }
+            try Task.checkCancellation()
+        }
+        return Self.sorted(found)
+    }
+
+    /// The most pages of results read for one search (50 results each).
+    static let maxPages = 3
+
+    /// How many pages an answer says are worth reading: all it has, up to `maxPages`.
+    static func pagesToRead(_ json: [String: Any]) -> Int {
+        min(max(json["total_pages"] as? Int ?? 1, 1), maxPages)
+    }
+
+    /// Results in the order they are shown, each once: one that moved from a page to the next
+    /// between two requests comes twice.
+    static func sorted(_ found: [Result]) -> [Result] {
+        var seen: Set<Int> = []
+        return found.filter { seen.insert($0.fileID).inserted }.sorted { order($0) > order($1) }
+    }
+
+    /// The results in one page of OpenSubtitles' answer, in its order.
+    static func results(in json: [String: Any], videoName: String?) -> [Result] {
         let data = json["data"] as? [[String: Any]] ?? []
         return data.compactMap { entry in
             guard let attrs = entry["attributes"] as? [String: Any],
@@ -250,6 +294,7 @@ struct OpenSubtitlesClient {
                                 hashMatch: attrs["moviehash_match"] as? Bool ?? false,
                                 title: title)
             result.foreignPartsOnly = attrs["foreign_parts_only"] as? Bool ?? false
+            result.machineTranslated = attrs["ai_translated"] as? Bool == true || attrs["machine_translated"] as? Bool == true
             if let videoName {
                 let names = [result.release, result.fileName].filter { !$0.isEmpty }
                 // A subtitle in several files is for a film split over as many discs, and its
@@ -261,14 +306,14 @@ struct OpenSubtitlesClient {
             }
             return result
         }
-        .sorted { Self.order($0) > Self.order($1) }
     }
 
-    /// What results are sorted by, highest first: the group (`rank`), then within a group how
-    /// many of the video's release words the name shares, and only then how often it was
-    /// downloaded. By downloads alone a popular subtitle for another copy sat above a near one
-    /// (the user's report, 2026-11-21).
-    static func order(_ r: Result) -> (Int, Int, Int) { (rank(r), r.sharedTags, r.downloads) }
+    /// What results are sorted by, highest first: the group (`rank`), then within a group a
+    /// person's before a machine's translation (since 1.1.7 build 24), then how many of the
+    /// video's release words the name shares, and only then how often it was downloaded. By
+    /// downloads alone a popular subtitle for another copy sat above a near one (the user's
+    /// report, 2026-11-21).
+    static func order(_ r: Result) -> (Int, Int, Int, Int) { (rank(r), r.isMachineTranslated ? 0 : 1, r.sharedTags, r.downloads) }
 
     /// Exact file first, then the same release, then ones with a name near the video's, then
     /// those whose names don't say, then ones from another source or cut. Forced-only subtitles

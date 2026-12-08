@@ -263,6 +263,27 @@ func streamingTests() {
           "after two far seeks the first job's \(firstJobFiles) files are deleted (\(files("j0-")) left)")
     seeking.stop()
 
+    // Requests that come together for a place no converter will reach start one converter
+    // between them, not one each, and it serves the next segment too (1.1.7 build 24; four at
+    // once started three). All for the same segment: were the next one's handled first, the
+    // earlier segment would rightly get a converter of its own, since a run can't go back.
+    let twin = StreamSession(plan: longPlan, source: long, duration: longInfo.duration, grid: longGrid, cues: nil)
+    let twinDir = StreamSession.temporaryRoot.appendingPathComponent(twin.id, isDirectory: true)
+    func twinFiles(_ prefix: String) -> Int { ((try? fm.contentsOfDirectory(atPath: twinDir.path)) ?? []).filter { $0.hasPrefix(prefix) }.count }
+    check((try? await_ { try await twin.start(at: 0) }.get()) != nil, "conversion of the long file started for two requests at once")
+    let farAway = longGrid.count / 2
+    let together = (0..<4).map { _ in Task { try await twin.segment(farAway) } }
+    let both = together.map { task in await_ { try await task.value } }
+    let following = await_ { try await twin.segment(farAway + 1) }
+    check(both.allSatisfy { (try? $0.get()) != nil } && (try? following.get()) != nil
+          && twinFiles("j1-") > 0 && twinFiles("j2-") == 0 && running("\(twin.id)/j2-").isEmpty,
+          "requests arriving together for a far place share one new converter (j1 files \(twinFiles("j1-")), j2 files \(twinFiles("j2-")))")
+    twin.stop()
+    // And a stopped stream's converters are gone, with its folder, a few seconds on.
+    spin(FFmpeg.cancelGrace + 6) { running("\(twin.id)/j").isEmpty && !fm.fileExists(atPath: twinDir.path) }
+    check(running("\(twin.id)/j").isEmpty && !fm.fileExists(atPath: twinDir.path),
+          "a stopped stream leaves no converter running and no folder behind")
+
     // Quitting stops every stream, the ones still starting included.
     let starting = StreamSession(plan: longPlan, source: long, duration: longInfo.duration, grid: longGrid, cues: nil)
     let kept = StreamSession(plan: longPlan, source: long, duration: longInfo.duration, grid: longGrid, cues: nil)

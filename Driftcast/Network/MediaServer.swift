@@ -47,7 +47,29 @@ final class MediaServer: @unchecked Sendable {
             guard let self else { return .notFound }
             return await self.respond(req)
         }
+        // Only this Mac and the networks it is on (since 1.1.7 build 24). A stream's address
+        // has a random id nobody outside can guess, but the port answered anyone who could
+        // reach it: on a Mac with an address of its own on the internet, that was anyone.
+        http.admits = { address in
+            let local = NetworkUtil.isLocal(address, subnets: NetworkUtil.subnets())
+            if !local { MediaServer.noteRefusal(of: address) }
+            return local
+        }
         http.start()
+    }
+
+    /// The first caller turned away in a run goes in the error log, so that a network the
+    /// rule is wrong about (a TV reached through a router) says so somewhere.
+    private static let refusalLock = NSLock()
+    nonisolated(unsafe) private static var refusalLogged = false
+    private static func noteRefusal(of address: String) {
+        refusalLock.lock()
+        let first = !refusalLogged
+        refusalLogged = true
+        refusalLock.unlock()
+        if first {
+            ErrorLog.record("Server", "A connection from \(address.isEmpty ? "an unknown address" : address) was turned away: it isn't on a network this Mac is on.")
+        }
     }
 
     func register(_ session: StreamSession) {
@@ -178,6 +200,73 @@ final class MediaServer: @unchecked Sendable {
 }
 
 enum NetworkUtil {
+    /// A network this Mac is on: an interface's address and its mask, 4 or 16 bytes each.
+    struct Subnet: Equatable, Sendable {
+        var address: [UInt8]
+        var mask: [UInt8]
+    }
+
+    /// The network of every interface that is up, tunnels included (theirs hold only the
+    /// other end).
+    static func subnets() -> [Subnet] {
+        var result: [Subnet] = []
+        var ifaddr: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&ifaddr) == 0, let first = ifaddr else { return result }
+        defer { freeifaddrs(ifaddr) }
+        for ptr in sequence(first: first, next: { $0.pointee.ifa_next }) {
+            guard Int32(ptr.pointee.ifa_flags) & IFF_UP != 0, let addr = ptr.pointee.ifa_addr, let mask = ptr.pointee.ifa_netmask,
+                  let a = bytes(of: addr), let m = bytes(of: mask, family: Int32(addr.pointee.sa_family)), a.count == m.count else { continue }
+            result.append(Subnet(address: a, mask: m))
+        }
+        return result
+    }
+
+    /// The address in a socket address, as bytes. A netmask's own family field isn't always
+    /// filled in, so the address's is given for it.
+    private static func bytes(of sa: UnsafeMutablePointer<sockaddr>, family: Int32? = nil) -> [UInt8]? {
+        switch family ?? Int32(sa.pointee.sa_family) {
+        case AF_INET:
+            return sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { withUnsafeBytes(of: $0.pointee.sin_addr) { Array($0) } }
+        case AF_INET6:
+            return sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { withUnsafeBytes(of: $0.pointee.sin6_addr) { Array($0) } }
+        default:
+            return nil
+        }
+    }
+
+    /// An address written out ("192.168.1.20", "fe80::1"), as bytes; nil when it isn't one.
+    static func bytes(ofAddress text: String) -> [UInt8]? {
+        var v4 = in_addr()
+        if inet_pton(AF_INET, text, &v4) == 1 { return withUnsafeBytes(of: v4) { Array($0) } }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, text, &v6) == 1 { return withUnsafeBytes(of: v6) { Array($0) } }
+        return nil
+    }
+
+    /// Whether `address` is this Mac, or on a network it is on: the ranges kept for home and
+    /// office networks (10, 172.16 to 172.31, 192.168, link-local, and IPv6's fe80 and fc00),
+    /// the range carriers and private networks between machines share (100.64 to 100.127),
+    /// or the network of one of this Mac's interfaces, which covers an office that gives its
+    /// machines addresses from the internet's own ranges. What can't be read as an address
+    /// isn't local.
+    static func isLocal(_ address: String, subnets: [Subnet]) -> Bool {
+        guard let a = bytes(ofAddress: address) else { return false }
+        if a.count == 4 {
+            if a[0] == 127 || a[0] == 10 || (a[0] == 172 && (16...31).contains(a[1])) || (a[0] == 192 && a[1] == 168)
+                || (a[0] == 169 && a[1] == 254) || (a[0] == 100 && (64...127).contains(a[1])) { return true }
+        } else {
+            if a.dropLast().allSatisfy({ $0 == 0 }) && a.last == 1 { return true }   // ::1
+            if a[0] == 0xFE && a[1] & 0xC0 == 0x80 { return true }                     // fe80::/10
+            if a[0] & 0xFE == 0xFC { return true }                                     // fc00::/7
+        }
+        return subnets.contains { net in
+            // A mask that covers next to nothing (a default route) would let everyone in.
+            let bits = net.mask.reduce(0) { $0 + $1.nonzeroBitCount }
+            guard net.address.count == a.count, bits >= (a.count == 4 ? 8 : 16) else { return false }
+            return zip(zip(a, net.address), net.mask).allSatisfy { $0.0 & $1 == $0.1 & $1 }
+        }
+    }
+
     /// Every address this Mac answers to, loopback included, as plain text.
     static func localAddresses() -> Set<String> {
         var result: Set<String> = ["127.0.0.1", "::1"]

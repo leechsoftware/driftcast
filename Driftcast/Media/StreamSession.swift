@@ -110,6 +110,20 @@ final class TranscodeJob: @unchecked Sendable {
         if wanted { process.suspend() } else { process.resume() }
     }
 
+    /// Stops the job of a stream that has ended, and kills an ffmpeg that hasn't gone within a
+    /// few seconds: one stuck on a disk that stopped answering ignores the polite signal, and
+    /// `stop` alone left it running until Driftcast quit (until 1.1.7 build 24). Its files go
+    /// with the stream's folder.
+    func end() {
+        stop()
+        guard isRunning else { return }
+        Task.detached(priority: .utility) { [self] in
+            let deadline = Date().addingTimeInterval(FFmpeg.cancelGrace)
+            while isRunning, Date() < deadline { try? await Task.sleep(nanoseconds: 100_000_000) }
+            if isRunning { kill(process.processIdentifier, SIGKILL) }
+        }
+    }
+
     /// Stops the job and deletes everything it wrote once ffmpeg has gone (it can finish one
     /// more file as it stops). For jobs the session has let go of: nothing can serve their
     /// files any more, and a far seek in a large remux left gigabytes of them behind.
@@ -349,9 +363,20 @@ final class StreamSession: @unchecked Sendable {
         } else {
             // The device gets one init for the whole stream: take it from a short run at the start.
             let initJob = makeJob(startSegment: 0, limitSeconds: 0.3)
-            try initJob.start()
-            try await waitForInit(of: initJob)
-            await initJob.waitUntilExit()
+            // This run is in nobody's list, so a stream stopped (or its load given up) while
+            // it was being waited for left it to whoever noticed; it is ended here.
+            do {
+                try initJob.start()
+                try await waitForInit(of: initJob)
+            } catch {
+                initJob.end()
+                throw error
+            }
+            let deadline = Date().addingTimeInterval(10)
+            while initJob.isRunning, Date() < deadline, !Task.isCancelled, !isStopped {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            if initJob.isRunning { initJob.end() }
         }
     }
 
@@ -403,10 +428,13 @@ final class StreamSession: @unchecked Sendable {
 
     /// Encodes the card in the background while the first segments are produced.
     private func startIntro(_ intro: Intro) {
-        lock.lock(); introState = .running; lock.unlock()
         let dir = directory
         let card = dir.appendingPathComponent("intro-card.jpg")
-        Task.detached(priority: .userInitiated) { [weak self] in
+        lock.lock()
+        introState = .running
+        defer { lock.unlock() }
+        // Kept, so that a stream stopped while the card is being made stops its ffmpeg too.
+        introTask = Task.detached(priority: .userInitiated) { [weak self] in
             do {
                 try intro.card.write(to: card)
                 guard let exe = FFmpeg.ffmpeg else { throw FFmpegError.notFound }
@@ -420,6 +448,13 @@ final class StreamSession: @unchecked Sendable {
                 self?.setIntroState(.failed)
             }
         }
+    }
+
+    private var introTask: Task<Void, Never>?
+
+    private var isStopped: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return stopped
     }
 
     private func setIntroState(_ state: IntroState) {
@@ -529,10 +564,19 @@ final class StreamSession: @unchecked Sendable {
         let running = jobs
         jobs = []
         stopped = true
+        let card = introTask
+        introTask = nil
         lock.unlock()
-        running.forEach { $0.stop() }
+        card?.cancel()
+        running.forEach { $0.end() }
         let dir = directory
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+        // The folder goes two seconds on (a request being answered reads its file first), and
+        // not before ffmpeg has gone: it can finish one more file as it stops, and a folder
+        // being written into was only partly removed.
+        Task.detached(priority: .utility) {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            let deadline = Date().addingTimeInterval(FFmpeg.cancelGrace + 2)
+            while running.contains(where: \.isRunning), Date() < deadline { try? await Task.sleep(nanoseconds: 200_000_000) }
             try? FileManager.default.removeItem(at: dir)
         }
     }
@@ -571,8 +615,31 @@ final class StreamSession: @unchecked Sendable {
         let keep = !stopped     // `stop` may have run while this one was starting
         if keep { jobs.append(job) }
         lock.unlock()
-        if !keep { job.stop() }
+        if !keep { job.end() }
         return job
+    }
+
+    /// Finding the job that will write a segment and starting one when there is none, as one
+    /// step. Requests that came together (a player asks for a segment and the next at once
+    /// after a seek, or for one segment twice) each found no job and each started ffmpeg at
+    /// nearly the same place (until 1.1.7 build 24; four at once started three); with two jobs
+    /// the limit, the second start could also put out the job a third request was reading
+    /// from. One thing stays: when the later segment's request is handled first, the earlier
+    /// one still gets a job of its own, since a run can't go back.
+    private let spawnLock = NSLock()
+    private func jobOrSpawn(forRequest n: Int) throws -> TranscodeJob {
+        spawnLock.lock(); defer { spawnLock.unlock() }
+        return try jobFor(n) ?? spawn(forRequest: n)
+    }
+
+    /// A job started again for a request whose own job ended without the segment, unless
+    /// another request has started one that will write it meanwhile.
+    private func respawn(forRequest n: Int, at start: Int, in grid: SegmentGrid) throws -> TranscodeJob {
+        spawnLock.lock(); defer { spawnLock.unlock() }
+        // Only one still running, or one that has the segment: a finished job counts as
+        // "will reach" a little past its end, which it never will.
+        if let other = jobFor(n), other.isRunning || other.fileURL(forSegment: n, in: grid) != nil { return other }
+        return try spawn(forRequest: start)
     }
 
     private func jobFor(_ n: Int) -> TranscodeJob? {
@@ -595,7 +662,7 @@ final class StreamSession: @unchecked Sendable {
     /// will reach it soon.
     func segment(_ n: Int) async throws -> Data {
         guard let grid, n >= 0, n < grid.count else { throw FFmpegError.failed("No such segment") }
-        var job = try jobFor(n) ?? spawn(forRequest: n)
+        var job = try jobOrSpawn(forRequest: n)
         job.lastRequest = Date()
         job.lastRequestedSegment = n
         var restarts = 0
@@ -610,7 +677,7 @@ final class StreamSession: @unchecked Sendable {
                 if job.producedCount() == 0 {
                     try Task.checkCancellation()
                     if stepDownRoute() {
-                        job = try spawn(forRequest: n)
+                        job = try respawn(forRequest: n, at: n, in: grid)
                         job.lastRequestedSegment = n
                         continue
                     }
@@ -627,7 +694,7 @@ final class StreamSession: @unchecked Sendable {
                     }
                     try Task.checkCancellation()
                     forget(job)
-                    job = try spawn(forRequest: startForRetry(of: n, after: job, in: grid, restarts: restarts))
+                    job = try respawn(forRequest: n, at: startForRetry(of: n, after: job, in: grid, restarts: restarts), in: grid)
                     job.lastRequestedSegment = n
                     continue
                 }
@@ -638,7 +705,7 @@ final class StreamSession: @unchecked Sendable {
                 if restarts > 3 { throw FFmpegError.failed("The converter couldn't start at this point of the video.") }
                 try Task.checkCancellation()
                 forget(job)
-                job = try spawn(forRequest: startForRetry(of: n, after: job, in: grid, restarts: restarts))
+                job = try respawn(forRequest: n, at: startForRetry(of: n, after: job, in: grid, restarts: restarts), in: grid)
                 job.lastRequestedSegment = n
                 continue
             }

@@ -80,6 +80,9 @@ final class HTTPServer: @unchecked Sendable {
     }
 
     var handler: Handler?
+    /// Who may connect, by address: nil admits everyone. `MediaServer` admits only this Mac
+    /// and the networks it is on (since 1.1.7 build 24).
+    var admits: (@Sendable (String) -> Bool)?
     let limits: Limits
     private let preferredPort: UInt16
     private let queue = DispatchQueue(label: "driftcast.http.listener")
@@ -209,6 +212,15 @@ final class HTTPServer: @unchecked Sendable {
         }
     }
 
+    /// An endpoint's IP without port, interface scope or IPv4-in-IPv6 prefix; "" when it has none.
+    static func address(of endpoint: NWEndpoint) -> String {
+        guard case .hostPort(let host, _) = endpoint else { return "" }
+        var text = "\(host)"
+        if let scope = text.firstIndex(of: "%") { text = String(text[..<scope]) }
+        if text.lowercased().hasPrefix("::ffff:") { text = String(text.dropFirst(7)) }
+        return text
+    }
+
     // MARK: Connections
 
     /// On `queue`. Past the limit, the connection that has waited longest for a request (one
@@ -216,6 +228,12 @@ final class HTTPServer: @unchecked Sendable {
     /// one is answering a request, the new one is turned away.
     private func accept(_ conn: NWConnection) {
         guard let handler else { conn.cancel(); return }
+        if let admits, !admits(Self.address(of: conn.endpoint)) {
+            Self.log.error("refused a connection from outside the local network")
+            conn.start(queue: queue)
+            conn.cancel()
+            return
+        }
         var evicted: HTTPConnection?
         lock.lock()
         if connections.count >= limits.connections {
@@ -369,13 +387,7 @@ private final class HTTPConnection: @unchecked Sendable {
     }
 
     /// The caller's IP without port, interface scope or IPv4-in-IPv6 prefix.
-    private var remoteAddress: String {
-        guard case .hostPort(let host, _) = connection.endpoint else { return "" }
-        var text = "\(host)"
-        if let scope = text.firstIndex(of: "%") { text = String(text[..<scope]) }
-        if text.lowercased().hasPrefix("::ffff:") { text = String(text.dropFirst(7)) }
-        return text
-    }
+    private var remoteAddress: String { HTTPServer.address(of: connection.endpoint) }
 
     /// Keeps one receive waiting at all times, also while a request is answered (2026-12-04):
     /// that is how a device hanging up is noticed then, and its work canceled. Before, nothing

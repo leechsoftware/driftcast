@@ -17,6 +17,7 @@ func subtitleTests() {
     srtChecks()
     pgsParserChecks(work)
     vobSubParserChecks(work)
+    indexLanguageChecks(work)
     mkvParserChecks(work)
     openSubtitlesChecks()
     loaderChecks(work)
@@ -267,6 +268,11 @@ private func subtitles(_ data: Data) throws -> [Subtitle] {
     try data.withUnsafeBytes { try PGS($0).subtitles }
 }
 
+/// A subtitle's picture, decoded from the run-length data it is kept as: a byte a pixel.
+private func decoded(_ subtitle: Subtitle?) -> Data? {
+    try? subtitle?.encodedImage?.decode()
+}
+
 // MARK: - VobSub pictures
 
 /// A DVD subpicture unit for a 2 color picture: color 0 clear, color 1 opaque white (index file
@@ -467,6 +473,18 @@ private func pgsParserChecks(_ work: URL) {
     let parsed = (try? subtitles(plain)) ?? []
     check(parsed.count == 3 && parsed.map { $0.startTimestamp ?? -1 } == [1, 6, 15] && parsed.map { $0.endTimestamp ?? -1 } == [4, 13, 17],
           "PGS: three cues with their own start and end times (\(parsed.map { "\($0.startTimestamp ?? -1)-\($0.endTimestamp ?? -1)" }))")
+    // A picture is kept as the run-length data the stream holds and decoded when it is read. Until
+    // 1.1.7 every picture of a track was decoded as the track was read, and all were held.
+    let drawn = cues.map { renderText($0.text) }
+    let keptBytes = parsed.map { $0.encodedImage?.byteCount ?? -1 }
+    let decodedBytes = drawn.map { $0.width * $0.height }
+    check(keptBytes == drawn.map { pgsRLE($0.width, $0.height, $0.pixels).count } && keptBytes.reduce(0, +) < decodedBytes.reduce(0, +) / 4,
+          "PGS: a picture is kept as its run-length data and nothing more (\(keptBytes.reduce(0, +)) bytes for \(decodedBytes.reduce(0, +)) decoded)")
+    check(parsed.count == 3 && zip(parsed, drawn).allSatisfy { decoded($0) == Data($1.pixels) },
+          "PGS: each picture, decoded when it is read, is the picture that was encoded")
+    let image = parsed.first?.makeImageSource()?.createImage(false)
+    check(image != nil && (image?.width ?? 0) <= drawn[0].width && (image?.width ?? 0) > drawn[0].width / 2 && (image?.height ?? 0) <= drawn[0].height,
+          "PGS: the recognizer's image is made from the kept data (\(image?.width ?? 0)x\(image?.height ?? 0) of \(drawn[0].width)x\(drawn[0].height))")
 
     // Two objects in one display set (a top and a bottom line), then more cues after it.
     var top = PGSObject(id: 0, text: "Top line", y: 40)
@@ -481,6 +499,16 @@ private func pgsParserChecks(_ work: URL) {
     check(pair.count == 3 && pair.first?.imageWidth == width && pair.first?.imageHeight == height
           && pair.map { $0.startTimestamp ?? -1 } == [1, 5, 8],
           "PGS: a display set with two objects is one picture holding both (\(pair.first?.imageWidth ?? 0)x\(pair.first?.imageHeight ?? 0), want \(width)x\(height)), and the cues after it are still read (\(pair.count))")
+    // Both objects where the composition puts them, the rest filled with the palette's clear entry (255).
+    var canvas = [UInt8](repeating: 255, count: width * height)
+    for object in [top, bottom] {
+        for row in 0 ..< object.height {
+            let target = (object.y - top.y + row) * width + (object.x - top.x)
+            canvas.replaceSubrange(target ..< target + object.width, with: object.pixels[(row * object.width) ..< ((row + 1) * object.width)])
+        }
+    }
+    check(decoded(pair.first) == Data(canvas) && pair.first?.encodedImage?.byteCount == [top, bottom].map { pgsRLE($0.width, $0.height, $0.pixels).count }.reduce(0, +),
+          "PGS: the two objects are kept as they came and drawn together when the picture is read")
 
     // An object's flags in the composition: 0x40 marks a forced line and adds nothing, 0x80 a cropped
     // one and adds eight bytes. Until 1.1.7 the two were taken for each other, and every forced line
@@ -497,6 +525,8 @@ private func pgsParserChecks(_ work: URL) {
     let croppedRead = (try? subtitles(croppedSet)) ?? []
     check(croppedRead.count == 1 && croppedRead.first?.imageWidth == half && croppedRead.first?.imageHeight == forcedLine.height,
           "PGS: a cropped object shows only its cropped part (\(croppedRead.first?.imageWidth ?? 0)x\(croppedRead.first?.imageHeight ?? 0), want \(half)x\(forcedLine.height))")
+    let leftHalf = (0 ..< forcedLine.height).flatMap { forcedLine.pixels[($0 * forcedLine.width) ..< ($0 * forcedLine.width + half)] }
+    check(decoded(croppedRead.first) == Data(leftHalf), "PGS: a cropped object is cropped when its picture is read")
 
     // One object sent in three fragments.
     let fragmented = supData([(2, pgsShow([PGSObject(text: "Sent in three pieces")], composition: 0, fragmentSize: 1500)),
@@ -528,13 +558,16 @@ private func pgsParserChecks(_ work: URL) {
     check(merged.count == 1 && merged.first?.startTimestamp == 1 && merged.first?.endTimestamp == 4,
           "PGS: the same picture shown again at once is one cue from 1 to 4 (\(merged.map { "\($0.startTimestamp ?? -1)-\($0.endTimestamp ?? -1)" }))")
 
-    // Cut short anywhere: never a crash, and never more than was there.
-    var cutsOK = true
+    // Cut short anywhere: never a crash, and never more than was there. What is kept of a damaged
+    // stream is only decoded later, when it is read, so that is done here too.
+    var cutsOK = true, cutsDecode = true
     for cut in stride(from: 1, to: plain.count, by: max(1, plain.count / 97)) {
         guard let found = try? subtitles(plain.prefix(cut)) else { continue }
         if found.count > 3 { cutsOK = false }
+        if !zip(found, drawn).allSatisfy({ decoded($0) == Data($1.pixels) }) { cutsDecode = false }
     }
     check(cutsOK, "PGS: a .sup cut short at ~100 places reads without a crash")
+    check(cutsDecode, "PGS: every picture kept from a .sup cut short is whole when it is read")
     var noise = Data(count: 20000)
     for i in 0 ..< noise.count { noise[i] = UInt8((i * 7919 + i / 13) & 0xFF) }
     noise[0] = 0x50; noise[1] = 0x47; noise[10] = 0x15
@@ -564,6 +597,13 @@ private func vobSubParserChecks(_ work: URL) {
     let rendered = renderText("First DVD line")
     check(vob?.subtitles.first?.imageWidth == rendered.width && vob?.subtitles.first?.imageHeight == rendered.height,
           "VobSub: picture size from the display area (\(vob?.subtitles.first?.imageWidth ?? 0)x\(vob?.subtitles.first?.imageHeight ?? 0))")
+    // Kept as the unit's two run-length fields (what lies between its 4 byte header and its control
+    // data) and decoded when read. Until 1.1.7 build 24 every picture of a track was held decoded.
+    let fieldBytes = (Int(first[2]) << 8 | Int(first[3])) - 4
+    check(vob?.subtitles.first?.encodedImage?.byteCount == fieldBytes && fieldBytes < rendered.width * rendered.height / 4,
+          "VobSub: a picture is kept as its run-length data and nothing more (\(fieldBytes) bytes for \(rendered.width * rendered.height) decoded)")
+    check(decoded(vob?.subtitles.first) == Data(rendered.pixels) && decoded(vob?.subtitles.last) == Data(renderText("Second DVD line").pixels),
+          "VobSub: each picture, decoded when it is read, is the picture that was encoded")
 
     // An index with a comment in Windows-1252, which isn't UTF-8 (an old ripper's "# Français"):
     // only its ASCII lines matter. Until 1.1.7 the whole index couldn't be read.
@@ -616,13 +656,178 @@ private func vobSubParserChecks(_ work: URL) {
     check(noPaletteError?.localizedDescription == "The subtitles are damaged or aren't in a form Driftcast can read.",
           "VobSub: an index with no palette is an error a person can read (\(noPaletteError?.localizedDescription ?? "no error"))")
 
-    var cutsOK = true
+    // What is kept of a damaged file is only decoded later, when it is read, so that is done here too.
+    var cutsOK = true, cutsDecode = true
+    let whole = [Data(rendered.pixels), Data(renderText("Second DVD line").pixels)]
     for cut in stride(from: 0, to: subData.count, by: 97) {
-        if (try? subData.prefix(cut).withUnsafeBytes { try VobSub($0, index.joined(separator: "\n")) })?.subtitles.count ?? 0 > 2 {
-            cutsOK = false
-        }
+        let found = (try? subData.prefix(cut).withUnsafeBytes { try VobSub($0, index.joined(separator: "\n")) })?.subtitles ?? []
+        if found.count > 2 { cutsOK = false }
+        if !zip(found, whole).allSatisfy({ decoded($0) == $1 }) { cutsDecode = false }
     }
     check(cutsOK, "VobSub: a .sub cut short at ~\(subData.count / 97) places reads without a crash")
+    check(cutsDecode, "VobSub: every picture kept from a .sub cut short is whole when it is read")
+
+    // More lines than any track has, all pointing at one picture: the reading stops at the limit
+    // with what it has. Each line's picture is read afresh and its run-length data kept.
+    let dot = vobSubPacks(vobSubUnit(".", stopTicks: 100), time: 1, substream: 0x20)
+    let endless = (["# VobSub index file, v7", vobSubPalette, "id: en, index: 0"]
+        + (0 ..< PictureLimits.trackPictures + 40).map { "timestamp: \(indexTime(Double($0))), filepos: 000000000" }).joined(separator: "\n")
+    let capped = try? Data(dot).withUnsafeBytes { try VobSub($0, endless) }
+    check(capped?.subtitles.count == PictureLimits.trackPictures && decoded(capped?.subtitles.last) == Data(renderText(".").pixels),
+          "VobSub: an index with more lines than any track holds stops at \(PictureLimits.trackPictures) pictures (\(capped?.subtitles.count ?? 0))")
+}
+
+// MARK: - VobSub indexes with several languages
+
+/// An index that holds two languages, beside a video: each language is a choice of its own, reads
+/// its own pictures, keeps its own reading, and is the one ffmpeg draws in. Until 1.1.7 build 24 such an
+/// index was one choice, which read the language `langidx:` names and drew in the first.
+private func indexLanguageChecks(_ work: URL) {
+    let folder = work.appendingPathComponent("two-languages", isDirectory: true)
+    try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+    // English at 1 and 5 s, French at 3 and 41 s, each up for 1.7 s, so no two lines are up together.
+    let english: [(time: Double, text: String)] = [(1, "The English line comes first"), (5, "A second English line")]
+    let french: [(time: Double, text: String)] = [(3, "Voici une ligne du film"), (41, "La voiture est rouge")]
+    var sub: [UInt8] = []
+    var englishLines: [String] = [], frenchLines: [String] = []
+    for (isFrench, line) in (english.map { (false, $0) } + french.map { (true, $0) }).sorted(by: { $0.1.time < $1.1.time }) {
+        let entry = "timestamp: \(indexTime(line.time)), filepos: \(String(format: "%09X", sub.count))"
+        if isFrench { frenchLines.append(entry) } else { englishLines.append(entry) }
+        sub += vobSubPacks(vobSubUnit(line.text, stopTicks: 150), time: line.time, substream: isFrench ? 0x21 : 0x20)
+    }
+    let header = ["# VobSub index file, v7 (do not modify this line!)", "size: 1280x720", vobSubPalette, "langidx: 0"]
+    let text = (header + ["id: en, index: 0"] + englishLines + ["id: fr, index: 1"] + frenchLines).joined(separator: "\n")
+    let video = folder.appendingPathComponent("Two Tongues.mp4")
+    let idx = folder.appendingPathComponent("Two Tongues.idx")
+    try! text.write(to: idx, atomically: true, encoding: .utf8)
+    try! Data(sub).write(to: folder.appendingPathComponent("Two Tongues.sub"))
+
+    // The index reader: the languages in the file's order, and each one's own lines.
+    check(VobSubIDX.languages(in: text) == ["en", "fr"] && VobSubIDX.languages(at: idx) == ["en", "fr"],
+          "VobSub index: its languages are listed in the file's order (\(VobSubIDX.languages(in: text)))")
+    let tracks = [0, 1, 2].map { try? VobSub(folder.appendingPathComponent("Two Tongues.sub"), idx, track: $0) }
+    check(tracks[0]?.subtitles.map { $0.startTimestamp ?? -1 } == [1, 5] && tracks[0]?.language == "en"
+          && tracks[1]?.subtitles.map { $0.startTimestamp ?? -1 } == [3, 41] && tracks[1]?.language == "fr",
+          "VobSub index: each language asked for reads its own section's times (\(tracks.map { $0?.subtitles.map { $0.startTimestamp ?? -1 } ?? [] }))")
+    check(zip(tracks[0]?.subtitles ?? [], english).allSatisfy { decoded($0) == Data(renderText($1.text).pixels) }
+          && zip(tracks[1]?.subtitles ?? [], french).allSatisfy { decoded($0) == Data(renderText($1.text).pixels) },
+          "VobSub index: each language asked for reads its own section's pictures")
+    check(tracks[2] != nil && tracks[2]?.subtitles.isEmpty == true, "VobSub index: a language the index doesn't have reads as nothing")
+    // As players count them: a section with no pictures is no language, and one that repeats an
+    // earlier section's number carries that one on. ffmpeg's streams of an index are the same.
+    let ragged = ["id: en, index: 0", "timestamp: 00:00:01:000, filepos: 000000000", "id: de, index: 1", "id: fr, index: 2",
+                  "timestamp: 00:00:02:000, filepos: 000000800", "id: es, index: 0", "timestamp: 00:00:03:000, filepos: 000001000"]
+        .joined(separator: "\n")
+    check(VobSubIDX.languages(in: ragged) == ["en", "fr"] && (try? VobSubIDX(ragged, track: 0))?.timestamps == [1, 3]
+          && (try? VobSubIDX(ragged, track: 1))?.timestamps == [2] && (try? VobSubIDX(ragged, track: 1))?.language == "fr",
+          "VobSub index: an empty section is no language, and a repeated number carries its first section on (\(VobSubIDX.languages(in: ragged)))")
+
+    // The choices: one for each language, told apart by id, label and language, all of the one file.
+    let choices = SubtitleChoice.choices(forFile: idx)
+    check(choices.count == 2 && choices.map(\.id) == ["external-\(idx.path)#0", "external-\(idx.path)#1"]
+          && choices.map(\.label) == ["English · IDX · External", "French · IDX · External"] && choices.map(\.language) == ["en", "fr"]
+          && choices.allSatisfy { $0.externalFile == idx && $0.isPicture },
+          "a two-language index is two choices with their own ids, labels and languages (\(choices.map(\.label)))")
+    // One language, or none that can be read: the one choice it always was, under the same id.
+    let single = work.appendingPathComponent("dvd.idx"), missing = folder.appendingPathComponent("Gone.idx")
+    check(SubtitleChoice.choices(forFile: single) == [.external(single)] && SubtitleChoice.external(single).id == "external-\(single.path)"
+          && SubtitleChoice.choices(forFile: missing) == [.external(missing)],
+          "a one-language index, and one that can't be read, stay the single choice with the id they had")
+    let nameless = folder.appendingPathComponent("Nameless.idx")
+    try! (header + ["id: --, index: 0", "timestamp: 00:00:01:000, filepos: 000000000", "id: xx, index: 1",
+                    "timestamp: 00:00:03:000, filepos: 000001000"]).joined(separator: "\n").write(to: nameless, atomically: true, encoding: .utf8)
+    let unnamed = SubtitleChoice.choices(forFile: nameless)
+    check(unnamed.count == 2 && Set(unnamed.map(\.label)).count == 2 && unnamed.first?.label == "Nameless · IDX · Track 1 · External",
+          "languages of an index that have no name are told apart by number (\(unnamed.map(\.label)))")
+
+    guard let ffmpeg = FFmpeg.ffmpeg else { return check(false, "ffmpeg is there for the two-language index checks") }
+    func run(_ arguments: [String]) {
+        let process = Process()
+        process.executableURL = ffmpeg
+        process.arguments = arguments
+        process.standardError = FileHandle.nullDevice
+        try! process.run()
+        process.waitUntilExit()
+    }
+    run(["-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:size=1280x720:rate=4", "-t", "45",
+         "-c:v", "libx264", "-preset", "ultrafast", "-g", "8", "-pix_fmt", "yuv420p", video.path])
+    guard let info = try? await_({ try await MediaProbe.shared.probe(video) }).get() else {
+        return check(false, "the two-language index's video could be probed")
+    }
+
+    // Listed beside its video, and attached to it: the language in Settings comes on, else the first.
+    // By the end of each id: the folder is listed under its real path, which in the temporary folder
+    // isn't the path it was made under.
+    let listed = SubtitleChoice.available(for: MediaItem(url: video), info: info)
+    check(listed.map(\.label) == choices.map(\.label) && listed.map { String($0.id.suffix(18)) } == ["/Two Tongues.idx#0", "/Two Tongues.idx#1"],
+          "a two-language index beside a video is listed as its two languages (\(listed.map(\.label)))")
+    Prefs.defaults.set("fr", forKey: Prefs.subtitleLanguage)
+    let wanted = PlaybackController.startingSubtitle(choices, audio: nil, added: [idx])
+    Prefs.defaults.set("sv", forKey: Prefs.subtitleLanguage)
+    let fallback = PlaybackController.startingSubtitle(choices, audio: nil, added: [idx])
+    Prefs.defaults.removeObject(forKey: Prefs.subtitleLanguage)
+    check(wanted == choices[1] && fallback == choices[0],
+          "an added two-language index comes on in the Settings language, else in its first (\(wanted?.label ?? "nil"), \(fallback?.label ?? "nil"))")
+    check(PlaybackController.rememberedSubtitle(choices[1].id, in: choices) == .some(choices[1]),
+          "a language of an index picked for a video is found again by its id")
+    // A pick saved until 1.1.7 build 24 is the file's own id, which no language of it has any more.
+    check(PlaybackController.rememberedSubtitle(SubtitleChoice.external(idx).id, in: choices) == .some(choices[0])
+          && PlaybackController.rememberedSubtitle(SubtitleChoice.external(missing).id, in: choices) == nil,
+          "a pick made for a whole index before its languages were listed starts its first language")
+
+    // Drawn in by ffmpeg when OCR can't be used: the chosen language's stream, not always the first.
+    let settings = EncoderSettings(hardware: false, videoBitrateMbps: 8, maxResolution: 2160, forceTranscode: true,
+                                   castHEVC: .auto, castAudio: .aac, castPassthrough: false, appleSurround: .eac3)
+    func plan(_ subtitle: SubtitleChoice?) -> StreamPlan {
+        StreamPlanner.plan(info: info, file: video, profile: .apple(), settings: settings, audioIndex: nil, subtitle: subtitle,
+                           options: PlaybackOptions())
+    }
+    /// Frame checksums of what the planner's own inputs and filters make, from `start`.
+    func frames(_ plan: StreamPlan, at start: Double) -> [String] {
+        let args = plan.ffmpegArguments(input: video, startTime: start, limitSeconds: nil, outputDirectory: folder, filePrefix: "f",
+                                        route: .software)
+        guard let graph = args.firstIndex(of: "-filter_complex") else { return [] }
+        let out = folder.appendingPathComponent("frames.md5")
+        try? FileManager.default.removeItem(at: out)
+        run(Array(args[..<graph]) + ["-filter_complex", args[graph + 1], "-map", "[vout]", "-frames:v", "4", "-f", "framemd5", out.path])
+        return ((try? String(contentsOf: out, encoding: .utf8)) ?? "").split(separator: "\n").filter { !$0.hasPrefix("#") }
+            .map { String($0.split(separator: ",").last ?? "") }
+    }
+    let graphs = choices.map { plan($0).ffmpegArguments(input: video, startTime: 0, limitSeconds: nil, outputDirectory: folder, filePrefix: "f") }
+        .map { args in args.firstIndex(of: "-filter_complex").map { args[$0 + 1] } ?? "" }
+    check(graphs.count == 2 && graphs[0].hasPrefix("[1:s:0]scale") && graphs[1].hasPrefix("[1:s:1]scale"),
+          "each language of an index is drawn in from its own ffmpeg stream (\(graphs.map { String($0.prefix(8)) }))")
+    // English alone is up at 1.25 s, French alone at 3.25 s and, read from part-way in, at 41.25 s.
+    var drawnRight = true
+    var seen: [String] = []
+    for (start, frenchUp) in [(1.25, false), (3.25, true), (41.25, true)] {
+        let bare = frames(plan(nil), at: start)
+        let both = choices.map { frames(plan($0), at: start) }
+        let shows = both.map { $0.count == 4 && bare.count == 4 && zip($0, bare).allSatisfy { $0 != $1 } }
+        let same = both.map { $0.count == 4 && $0 == bare }
+        if !(shows[frenchUp ? 1 : 0] && same[frenchUp ? 0 : 1]) { drawnRight = false }
+        seen.append("\(start) s: English \(shows[0] ? "drawn" : same[0] ? "bare" : "?"), French \(shows[1] ? "drawn" : same[1] ? "bare" : "?")")
+    }
+    check(drawnRight, "ffmpeg draws in the chosen language of an index and not the other (\(seen.joined(separator: "; ")))")
+
+    // Read by OCR: each language its own text, kept apart from the other's.
+    func read(_ choice: SubtitleChoice) -> [SubtitleCue] {
+        (try? await_ { try await PictureSubtitleOCR.shared.cues(for: choice, media: video, info: info, preferredLanguage: "en") }.get()) ?? []
+    }
+    let englishCues = read(choices[0])
+    let keptApart = PictureSubtitleOCR.hasReading(of: choices[0], media: video) && !PictureSubtitleOCR.hasReading(of: choices[1], media: video)
+    let frenchCues = read(choices[1])
+    func said(_ cues: [SubtitleCue]) -> String { cues.map { String(format: "%.1f-%.1f ", $0.start, $0.end) + $0.text }.joined(separator: " / ") }
+    check(englishCues.count == 2 && englishCues.allSatisfy { $0.text.lowercased().contains("english line") }
+          && englishCues.map { String(format: "%.1f-%.1f", $0.start, $0.end) } == ["1.0-2.7", "5.0-6.7"],
+          "OCR of the English of a two-language index: \(said(englishCues))")
+    check(frenchCues.count == 2 && frenchCues[0].text.lowercased().contains("ligne") && frenchCues[1].text.lowercased().contains("voiture")
+          && frenchCues.map { String(format: "%.1f-%.1f", $0.start, $0.end) } == ["3.0-4.7", "41.0-42.7"],
+          "OCR of the French of a two-language index: \(said(frenchCues))")
+    check(keptApart && PictureSubtitleOCR.hasReading(of: choices[1], media: video),
+          "each language of an index has its own kept reading")
+    for choice in choices { _ = await_ { await PictureSubtitleOCR.shared.forgetReading(of: choice, media: video) } }
 }
 
 // MARK: - Matroska

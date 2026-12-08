@@ -32,6 +32,11 @@ enum UpdateConfig {
 /// A published version: what the update dialog offers.
 struct AppRelease: Equatable, Sendable {
     var version: String
+    /// The build the release holds, when the release says (`GitHubReleases.build`). It tells a
+    /// version published again apart from the copy of that version already installed (since
+    /// 1.1.7 build 24: before, the version alone was compared, and a fix put out under the same
+    /// number never reached anyone who had that number).
+    var build: Int? = nil
     /// The release's page on GitHub.
     var page: URL
     /// The app's zip or disk image attached to the release, when there is one.
@@ -45,11 +50,20 @@ struct AppRelease: Equatable, Sendable {
     /// What Download Update and Download in Browser open: the disk image people install from
     /// by hand, else whatever file there is, else the release's page (2026-12-04).
     var browserDownload: URL { diskImage ?? download ?? page }
+
+    /// The version as the dialog names it: with its build when the version alone is the one
+    /// this copy has, "1.1.7 (build 24)".
+    var name: String { AppVersion.name(version, build: build, besides: AppVersion.installed) }
 }
 
 enum AppVersion {
     static var installed: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
+    }
+
+    /// This copy's build number (CFBundleVersion), when it is a whole number.
+    static var installedBuild: Int? {
+        (Bundle.main.infoDictionary?["CFBundleVersion"] as? String).flatMap { Int($0) }
     }
 
     /// "v1.2.0" -> [1, 2, 0]. Anything after the leading digits and dots ("-beta") is ignored.
@@ -78,6 +92,23 @@ enum AppVersion {
             if x != y { return x > y }
         }
         return false
+    }
+
+    /// The same, with the build number deciding between two copies of one version. A build
+    /// that isn't known on either side decides nothing, so a release that doesn't say its
+    /// build is offered by its version alone, as before.
+    static func isNewer(_ candidate: String, build: Int?, than installed: String, build installedBuild: Int?) -> Bool {
+        if isNewer(candidate, than: installed) { return true }
+        guard !components(candidate).isEmpty, !isNewer(installed, than: candidate),
+              let build, let installedBuild else { return false }
+        return build > installedBuild
+    }
+
+    /// "1.1.7", or "1.1.7 (build 24)" when `other` is the same version and the build is what
+    /// tells the two apart.
+    static func name(_ version: String, build: Int?, besides other: String) -> String {
+        guard let build, !isNewer(version, than: other), !isNewer(other, than: version) else { return version }
+        return "\(version) (build \(build))"
     }
 }
 
@@ -133,10 +164,23 @@ enum GitHubReleases {
         let zip = assets.first { $0.name?.lowercased().hasSuffix(".zip") == true }
         let dmg = assets.first { $0.name?.lowercased().hasSuffix(".dmg") == true }
         let notes = decoded.body?.trimmingCharacters(in: .whitespacesAndNewlines)
-        return .release(AppRelease(version: AppVersion.display(tag), page: page,
+        return .release(AppRelease(version: AppVersion.display(tag), build: build(notes: decoded.body, name: decoded.name), page: page,
                                    download: secureURL((zip ?? dmg)?.browser_download_url),
                                    notes: notes?.isEmpty == false ? notes : nil,
                                    diskImage: secureURL(dmg?.browser_download_url)))
+    }
+
+    /// The build a release holds: "<!-- build 24 -->" anywhere in its notes (a comment, which
+    /// GitHub doesn't show and the update dialog drops), else "(build 24)" in its name.
+    static func build(notes: String?, name: String?) -> Int? {
+        for (text, pattern) in [(notes, #"<!--\s*build\s+(\d{1,9})\s*-->"#), (name, #"\(build\s+(\d{1,9})\)"#)] {
+            guard let text = text.map({ String($0.prefix(100_000)) }),
+                  let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+                  let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                  let digits = Range(match.range(at: 1), in: text), let build = Int(text[digits]) else { continue }
+            return build
+        }
+        return nil
     }
 
     /// Only https links to GitHub are opened on the user's behalf.
@@ -148,6 +192,7 @@ enum GitHubReleases {
 
     private struct Release: Decodable {
         var tag_name: String?
+        var name: String?
         var html_url: String?
         var draft: Bool?
         var prerelease: Bool?

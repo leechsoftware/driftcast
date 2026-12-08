@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 /// The Details window: everything known about one video in a small window of its own. Poster,
@@ -23,6 +24,8 @@ final class DetailsWindow {
 
     private let shown = Shown()
     private var window: NSWindow?
+    /// Hears of a video named anew while the window is open (see `show`).
+    private var names: AnyCancellable?
 
     func show(_ item: MediaItem, player: PlaybackController, library: Library) {
         shown.item = item
@@ -48,6 +51,16 @@ final class DetailsWindow {
             self.window = window
         }
         window?.title = item.displayName
+        // The window is named after its video, and takes the name the video is given while
+        // it is open (Rename in the list, or Undo of one). Until 1.1.7 build 24 it kept the
+        // old name until it was opened again. The library says when a name changed.
+        if names == nil {
+            names = library.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
+                guard let self, let window = self.window, window.isVisible, let name = self.shown.item?.displayName,
+                      window.title != name else { return }
+                window.title = name
+            }
+        }
         window?.makeKeyAndOrderFront(nil)
     }
 }

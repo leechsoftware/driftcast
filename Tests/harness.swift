@@ -90,7 +90,7 @@ check(SubtitleAuto.current == .always && PlaybackController.preferredSubtitle(su
 do {
     let added = [URL(fileURLWithPath: "/tmp/subs/The.Sopranos.S04E07.es.111.srt"),
                  URL(fileURLWithPath: "/tmp/subs/The.Sopranos.S04E07.en.1724487.srt")]
-    let attached = added.map(SubtitleChoice.external)
+    let attached = added.map { SubtitleChoice.external($0) }
     let english = MediaInfo.Audio(index: 1, codec: "aac", profile: nil, channels: 2, language: "eng", title: nil, isDefault: true)
     Prefs.defaults.set("en", forKey: Prefs.subtitleLanguage)
     Prefs.defaults.set(SubtitleAuto.foreign.rawValue, forKey: Prefs.subtitleAuto)
@@ -2311,6 +2311,7 @@ print("-- library and names"); MainActor.assumeIsolated { libraryTests() }
 print("-- Chromecast"); castTests()
 print("-- playback and windows"); MainActor.assumeIsolated { playbackTests() }
 print("-- updater"); updaterTests()
+print("-- 1.1.7 build 24"); MainActor.assumeIsolated { build24Tests() }
 
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

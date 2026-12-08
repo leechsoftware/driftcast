@@ -26,18 +26,30 @@ enum SeriesName {
         #"\bSeason\s*\d{1,2}\b"#,
         #"\b(?:Episode|Ep|E|Part|Pt|Chapter|Volume|Vol|Disc|CD)\s*#?\d{1,4}\b"#,
         #"\s[-–]\s*\d{1,4}\b"#,
-        #"\s*\[\d{1,3}(?:v\d{1,2})?\](?=\s*$|\s*[\[\(])"#,
+        #"\s*\[(?!(?:19[2-9]\d|20\d\d)\])\d{1,4}(?:v\d{1,2})?\](?=\s*$|\s*[\[\(])"#,
     ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+
+    /// "S.H.I.E.L.D", "M.A.S.H", "S.W.A.T", "A.K.A": three or more single letters with dots
+    /// between them are an abbreviation's own dots, not a release name's spaces.
+    private static let initials = try! NSRegularExpression(pattern: #"(?<![A-Za-z0-9])(?:[A-Za-z]\.){2,}[A-Za-z](?![A-Za-z0-9])"#)
 
     /// File name (no extension) with dots and underscores as spaces and release-group tags
     /// such as "[Group]" removed from the front.
     static func normalize(_ name: String) -> String {
-        var s = name.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ")
+        // An abbreviation keeps its dots (since 1.1.7 build 24): "Agents.of.S.H.I.E.L.D.S01E01"
+        // was "Agents of S H I E L D", on its row and in what was looked up online.
+        let keep = "\u{E000}"   // stands in for a kept dot while the others go
+        var s = name
+        for m in initials.matches(in: name, range: NSRange(name.startIndex..., in: name)).reversed() {
+            guard let r = Range(m.range, in: s) else { continue }
+            s.replaceSubrange(r, with: s[r].replacingOccurrences(of: ".", with: keep))
+        }
+        s = s.replacingOccurrences(of: ".", with: " ").replacingOccurrences(of: "_", with: " ")
         while let r = s.range(of: #"^\s*[\[\(][^\]\)]*[\]\)]\s*"#, options: .regularExpression),
               isReleaseGroup(String(s[r]), before: s[r.upperBound...]) {
             s.removeSubrange(r)
         }
-        return s.split(separator: " ").joined(separator: " ")
+        return s.split(separator: " ").joined(separator: " ").replacingOccurrences(of: keep, with: ".")
     }
 
     /// Whether a bracket at the front of a name holds a release group ("[Group] Show - 03")

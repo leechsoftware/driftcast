@@ -122,6 +122,12 @@ struct MediaInfo: Hashable, Sendable {
     /// Where the end credits start, from the file's own chapter list ("End Credits",
     /// "Abspann"), counted from the start of the film. Most files don't mark them.
     var creditsStart: Double? = nil
+    /// The file holds a still picture that isn't its video: an album's cover in a sound file.
+    var hasCoverArt = false
+    /// There is something to take a poster frame from: a video, or a cover. A sound file with
+    /// neither has none, and ffmpeg was started for it every time its row was drawn, to fail
+    /// (until 1.1.7 build 24).
+    var hasPicture: Bool { video != nil || hasCoverArt }
 
     /// The file's container by name: one, not ffprobe's list of every format its reader
     /// covers ("mov,mp4,m4a,3gp,3g2,mj2", the user's report, 2026-11-20). Where one reader
@@ -317,6 +323,7 @@ actor MediaProbe {
         var video: MediaInfo.Video?
         var audio: [MediaInfo.Audio] = []
         var subs: [MediaInfo.Subtitle] = []
+        var cover = false
 
         for s in streams {
             let index = s["index"] as? Int ?? 0
@@ -330,11 +337,12 @@ actor MediaProbe {
 
             switch s["codec_type"] as? String {
             case "video":
-                if (disposition["attached_pic"] as? Int) == 1 || video != nil { continue }
+                if (disposition["attached_pic"] as? Int) == 1 { cover = true; continue }
+                if video != nil { continue }
                 let fps = parseRate(s["avg_frame_rate"] as? String) ?? parseRate(s["r_frame_rate"] as? String) ?? 0
                 // Cover art without the attached-picture flag: a still image has no frame rate.
                 // Motion JPEG from older cameras is real video and does have one.
-                if ["mjpeg", "png", "bmp"].contains(codec), fps <= 0 || Int(s["nb_frames"] as? String ?? "") == 1 { continue }
+                if ["mjpeg", "png", "bmp"].contains(codec), fps <= 0 || Int(s["nb_frames"] as? String ?? "") == 1 { cover = true; continue }
                 let sideData = s["side_data_list"] as? [[String: Any]] ?? []
                 let dovi = sideData.first { ($0["side_data_type"] as? String)?.contains("DOVI") == true }
                 let matrix = sideData.first { $0["rotation"] != nil }
@@ -381,7 +389,8 @@ actor MediaProbe {
                          bitRate: bitRate, video: video, audio: audio, subtitles: subs,
                          startTime: startTime, embeddedTitle: formatTitle,
                          creditsStart: creditsStart(root["chapters"] as? [[String: Any]] ?? [],
-                                                    startTime: startTime, duration: duration))
+                                                    startTime: startTime, duration: duration),
+                         hasCoverArt: cover)
     }
 
     /// The start of the first chapter named for the credits in the second half: an "Opening

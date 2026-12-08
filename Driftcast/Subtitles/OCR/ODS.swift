@@ -17,6 +17,8 @@ struct ODS {
     /// Set by the fragment that carries the "last in sequence" flag.
     private(set) var isComplete = false
     private var encodedImageData: Data = .init()
+    /// How many run-length bytes the object holds, which `PictureLimits.trackBytes` counts.
+    var encodedLength: Int { encodedImageData.count }
 
     // MARK: - Lifecycle
 
