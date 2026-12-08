@@ -251,6 +251,9 @@ struct Scrubber: View {
                         player.seek(to: t)
                     }
             )
+            // A drag cut off by the video ending or Stop (the bar is disabled under it) never
+            // ends: the place it had reached isn't kept for the next video.
+            .onChange(of: player.nowPlaying?.id) { _ in dragTime = nil }
             .onContinuousHover { phase in
                 switch phase {
                 case .active(let p):

@@ -101,10 +101,31 @@ final class OnlineSubtitleLookup: ObservableObject {
 
     /// The file as written since Remove Subtitle came in. 1.1.4 wrote the lookups alone, and
     /// files from before "Automatically install subtitles" have no `automatic`.
-    private struct Store: Codable {
+    struct Store: Codable {
         var lookups: [String: Saved]
         var rejected: [String: Set<Int>]
         var automatic: Set<String>?
+
+        init(lookups: [String: Saved], rejected: [String: Set<Int>], automatic: Set<String>?) {
+            self.lookups = lookups
+            self.rejected = rejected
+            self.automatic = automatic
+        }
+
+        /// The lookups are a cache; what was taken off a video ("don't offer it again") and what
+        /// was installed by itself are not. A lookup this build can't read is dropped alone:
+        /// read all or nothing, one such entry lost the other two lists with it (until 1.1.7).
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            rejected = try c.decode([String: Set<Int>].self, forKey: .rejected)
+            automatic = try c.decodeIfPresent(Set<String>.self, forKey: .automatic)
+            lookups = try c.decode([String: Readable<Saved>].self, forKey: .lookups).compactMapValues(\.value)
+        }
+
+        private struct Readable<Value: Decodable>: Decodable {
+            let value: Value?
+            init(from decoder: Decoder) throws { value = try? Value(from: decoder) }
+        }
     }
     /// Videos whose bubble has already opened by itself this run, so it pops up once only.
     private var announced: Set<String> = []

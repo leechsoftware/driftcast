@@ -119,6 +119,10 @@ final class AVPlayerTarget: PlaybackTarget {
                                             cantPlay: Self.isMediaFailure(error)))
             }
         }
+        // The player keeps its rate from one item to the next: still playing, the new item
+        // started from its beginning as soon as it was ready, before the seek to the place
+        // asked for and before the pause of a video loaded paused. It is started below.
+        player.pause()
         player.replaceCurrentItem(with: item)
 
         // Wait until AVPlayer has read enough to know whether it can play this.

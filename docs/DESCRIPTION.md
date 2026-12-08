@@ -9,11 +9,11 @@ your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so nearly any file plays on nearly
 any device without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.6 (build 22), released 2 December 2026. It is
+This document describes version 1.1.7 (build 23), released 7 December 2026. It is
 written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
 version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)" or "since
-1.1.2", what changed in 1.1.3 "(new in 1.1.3)" or "since 1.1.3", and so on through 1.1.6.
+1.1.2", what changed in 1.1.3 "(new in 1.1.3)" or "since 1.1.3", and so on through 1.1.7.
 
 ---
 
@@ -165,16 +165,29 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   Metacritic), when they go under the text, centered, with an empty line between. The year, which leads the first line, is in black and the rest of the
   line gray (the user's request, 2026-11-22; all of it was gray). The toolbar's picker of where to play has "Play on" before
   the device's name ("Play on This Mac"), which alone didn't say what the menu chooses (the
-  user's request, 2026-11-22). In the list, an episode's own name is at the end of its name
-  line, "The Sopranos S4 E8 · Mergers & Acquisitions" (the user's request, 2026-11-22; it
-  was in the line under the name, between the time left and the year, where it was often
-  cut off). It gives way first when the row is narrow, and it stays in the lower line for a
-  video the person named by hand, whose name is shown as typed. In the list, a video whose file is gone shows its warning
+  user's request, 2026-11-22). In the list, an episode's own name is in the gray line
+  under its name, between the time left and the year. (In 1.1.4 it was at the end of the
+  name line, "The Sopranos S4 E8 · Mergers & Acquisitions"; the user asked for the earlier
+  style back, and since 1.1.5 it is in the lower line again.) In the list, a video whose file is gone shows its warning
   triangle in red where its picture was (same day; it was gray, as it still is for a file
   that is there but can't be read). An episode's air date is the line under the genres, "Aired 2002-11-03" (the
-  user's placing, 2026-11-22; it was a row of its own under the cast). A film with no poster shows a picture taken from the file itself; that
-  one is not at the top of the panel, where a poster goes, but under the captions line
-  (same day). A real poster stays at the top. For an episode whose own picture is at the
+  user's placing, 2026-11-22; it was a row of its own under the cast). A video with no poster (a film nothing was found for, or a plain video such as a screen
+  recording) shows a picture taken from the file itself, the same one its row in the list
+  shows. Since 1.1.7 that picture is at the top of the panel, where a poster goes, with the
+  title and the captions line under it (the user's request, 2026-12-05; from 2026-11-22 it
+  was under the captions line), and while it shows the panel is 420 points wide instead of
+  330, going back to 330 for a video with a poster; a window too narrow for the wider panel
+  widens to make room, and gives that room back when the panel narrows again (the user's
+  request, 2026-12-07), going back where it was if it had been moved to stay on the screen.
+  Only what the window itself took is given back: a window resized by hand in between keeps
+  its size, and one that was wide enough already doesn't change. The picture is never a black frame (1.1.7): the frame a
+  tenth of the way in is tried first, as before, and if it is black (a recording that fades
+  in, or a quick grab that landed on a black keyframe) the exact frame there and then the
+  frames 30% and 50% in are tried; a video black all the way gets no picture, in the panel
+  or in the list, and that answer is kept so the file isn't searched again. Before 1.1.7 the
+  caption buttons under the title were a row that couldn't narrow, so with long button
+  titles the panel's contents were wider than the panel and spilled past both of its edges;
+  the buttons now go on separate lines when one line doesn't fit. For an episode whose own picture is at the
   top, the show's poster is no longer under it at full width (the pair "looked a little
   weird"): it is small (64 points wide) under the episode's name, beside the year and
   genres, which start one line down from the poster's top, with an empty line between the
@@ -183,7 +196,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   points the first time (670 high in 1.1.2, 620 before), so that the panel shows an
   episode's still, the show's poster and the title lines under it without scrolling; after
   that macOS remembers the size. With the panel shown the window can't be narrower than 960
-  points (820 without it), and a narrower one is widened when the panel is shown, at launch
+  points (820 without it; 1050 while the panel is at its wider size for a video's own
+  picture, since 1.1.7), and a narrower one is widened when the panel is shown, at launch
   included (since 4 December 2026; at 820 a video's name had about 50 points). The
   panel's own header has a button that folds it away (⌥⌘I brings it back; ⌘I, which
   opened the panel until 1.1.3, now opens the Details window described below). It is a
@@ -678,7 +692,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 - The device does its own seeking: it receives the complete playlist before conversion starts,
   so the TV remote's skip and scrub work, and the device shows the real duration.
 - Media keys and the Now Playing panel on the Mac: play, pause, next, previous, skip, scrub.
-- Keeps the Mac awake while serving a device.
+- Keeps the Mac awake while serving a device. Since 1.1.7 not for a video paused on this
+  Mac itself, which needs nothing from it: one left paused (its window closed, say) kept
+  the Mac awake until Stop or Quit. A TV paused on a stream from this Mac still does.
 - Closing the main window quits the app. Closing the video window keeps a device playing, but
   pauses a video playing on this Mac; it also pauses if AirPlay ends while the window is closed,
   rather than going on as sound alone. A video still loading when its window is closed comes
@@ -881,7 +897,18 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
    are cached). The complete VOD playlist is therefore known up front. Since 4 December 2026
    one keyframe scan is shared by every load of the file, so a seek or a change of track
    during "Indexing keyframes…" no longer starts it over; a scan no load is waiting for is
-   ended 15 seconds later.
+   ended 15 seconds later. Since 1.1.7 a keyframe list is kept only when the read got to
+   the file's end (within a minute of it for a film, ten seconds for a clip): a read that
+   stopped part-way, the file's disk having dropped out, still ended well with what it had,
+   and that list, kept for good, ended every later showing of the film where the read had
+   stopped. Also since 1.1.7 the fixed grid has no last segment shorter than a tenth of a
+   second (12.00 s of picture under 12.06 s of sound gave a fourth segment that no
+   conversion ever wrote, and the video ended in an error instead of ending); a longer
+   overhang of sound is served as a last segment of sound alone, placed by its sound track;
+   and a conversion or copy from the film's beginning always holds the film's first
+   segment, however late and close together its first keyframes are (a first keyframe 1.5 s
+   in and a second 0.6 s later left the first segment unserved, and the film couldn't be
+   played from its start).
 
 7. **The title card** (when on, for this Mac and AirPlay) is drawn by the app at the stream's
    picture size and encoded by a second ffmpeg into a short clip with silent sound while the
@@ -1197,7 +1224,85 @@ local-network permission.
   was left alone and the new one quit. It has not been tried by double-clicking a video in
   the Finder with two real copies installed, and a copy older than 1.1.2 opened second is
   not stopped.
-- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 810 on 4 December 2026, after the fixes from a review of the whole source; 679 in 1.1.4, the new ones on the built-in key's file,
+- **What was fixed for 1.1.7** (7 December 2026), after a second review of the whole
+  source. Each of these has a check in the logic harness (841 checks in 1.1.7) unless it
+  says otherwise:
+  - *Conversion and streaming.* The three segment fixes and the keyframe list described
+    under "A session is created". With the title card first and the film's first keyframe a
+    moment in (0.2 s), the subtitles' playlist had one more discontinuity than the video's;
+    both now break in the same place. A double quote or a line break in a subtitle's name
+    no longer ends the name early in the playlist. A length no film has (more than thirty
+    days, negative, or not a number, from a damaged header) is taken as not known.
+  - *Pictures.* The poster's three tries (10%, 30% and 50% in) of a clip a few seconds
+    long fell in one two-second stretch of the frames remembered, so the second and third
+    were answered with the first's black frame and the clip was put down for good as
+    having no picture; each try is now remembered by its own place. Posters are written
+    whole or not at all (that one not checked).
+  - *Names.* A film numbered within its series and named with its year ("Harry Potter - 02
+    - Chamber of Secrets (2002)") is a film, not episode 2. A sound file's number is its
+    track's: "Pink Floyd - The Wall - 05 - Another Brick in the Wall.flac" was shown as an
+    episode and looked up as one; sound files are now shown by their names as words and
+    never as episodes. A show named with hyphens for spaces ("the-sopranos-s01e01") was
+    put in a playlist called "The-Sopranos S1", beside the "The Sopranos S1" it belonged in.
+  - *Watched list.* A list file that opens but isn't the list made Export say "No videos
+    have been played yet"; it now says the list couldn't be read. At Quit the list and the
+    error log finish writing first (not checked by the harness).
+  - *Subtitles.* A PGS line marked forced was taken for a cropped one and dropped, so a
+    track of forced lines only came out empty. A DVD subtitle index with a comment that
+    isn't UTF-8 couldn't be opened. "ª", "º" and "µ" no longer count as foreign letters
+    (not checked).
+    Text read out of a file whose clock doesn't start at zero came that much late. A
+    subtitle download whose file didn't arrive asked for a new link at every try, each
+    counted against the day's downloads; the link already given is now used again. A
+    subtitle in several files (a film split over discs) is never "the same release" (not
+    checked). A
+    kept lookup written by an earlier version is read entry by entry, so one that can't
+    be read no longer loses the lists of what was taken off and what was installed. In
+    matching by name: another country's show ("The Office UK" for "The Office US") and
+    another disc ("CD1" for "CD2") are mismatches; a title's own words aren't a source
+    ("Charlotte's Web" named no streaming copy); "Final Cut", "Ultimate Edition", "Special
+    Edition", "Alternate Cut", "Assembly Cut", "Rogue Cut" and "DC" are cuts; and another
+    film's name ("Alien 3" for "Alien") is never a close match.
+  - *Playback* (none of these checked by the harness; the Chromecast ones not tried on a
+    device). Pause pressed while a Chromecast showed the poster was undone when the
+    poster's hold ended. A video that had already failed isn't started again when the
+    Chromecast's link comes back. Closing the main window, or Update Now, while casting
+    left the TV on the player: the quit waited on work that couldn't run until the quit
+    itself returned. On this Mac and AirPlay a video resumed part-way played a moment
+    from its beginning before jumping to its place. A video whose file is on a disk that
+    has stopped answering held the whole app, Stop included, before its time limit could
+    count: the file is now looked for, and its folder listed, away from the main thread.
+    Stop pressed during "Looking up details…" left a player that took neither Play nor
+    Space. A load that failed before the device was asked left the last video playing on
+    under this one's error. A drag on the timeline cut off by the video ending froze the
+    position of every later video. The keyboard's Previous key started a video after Stop.
+    An audio delay set while AirPlay was on was saved for this Mac. A setting switched on
+    and back off within a second reloaded the video for no change.
+  - *Main window and details panel* (drawn off screen and measured, see below; not
+    checked by the harness). The panel asks for its wider size only for a frame that is
+    wider than tall, not across an empty panel, and not on a screen too narrow for it; the
+    window gives back the width it took. The list's highlight goes with the panel when the
+    panel moves to another video by itself. The notes on opening captions use the
+    library's copy of the video. "The file couldn't be found" comes before ffprobe's own
+    words. The captions menu no longer says "Off" beside a button reading "Turn Off" after
+    a video was started some other way. Play in the panel plays the row of the playlist on
+    screen. A subtitle bubble or a failed download's words no longer stay up for the next
+    video. The casting controls' Play/Pause button has a VoiceOver name.
+  - *Release scripts.* `make-release.sh` stopped at neither a failed signature check nor a
+    failed Gatekeeper check ("check && echo" under `set -e`), waited twenty minutes after
+    an export that had failed, and would have released a copy with no key for online
+    subtitle search when the keychain didn't give one; it now stops at each (a fork with
+    no key of its own sets `DRIFTCAST_NO_SUBTITLE_KEY=1`). `bundle-ffmpeg.sh` puts the
+    new folder together beside the downloads and moves it into place whole.
+- **Found by the same review and left as they are:** "This Mac" in the toolbar does
+  nothing while AirPlay is on (the remedy needs a real TV to try); a Mac sleep of 20 to 30
+  seconds can drop a healthy Chromecast link (the silence limit is 25 seconds, the sleep
+  allowance 30); ffmpeg started for a stream can outlive it by a few seconds when it
+  doesn't stop when asked; two requests arriving together can each start a conversion
+  for the same place; a right-click on many selected rows asks the disk about each file
+  on the main thread; the language menu in the subtitle search sheet changes the Settings
+  language.
+- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 810 on 4 December 2026, after the fixes from a review of the whole source; 841 in 1.1.7; 679 in 1.1.4, the new ones on the built-in key's file,
   subtitle closeness and order, the search's notice and the lookup's offers and cache) covers the
   names, the orders, the time left, playlists and their saved files, missing videos, where
   later episodes go, the updater, the subtitle readers and the Chromecast messages. The rest

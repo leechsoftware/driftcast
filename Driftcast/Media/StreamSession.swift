@@ -168,10 +168,29 @@ final class TranscodeJob: @unchecked Sendable {
         // one starts. Delayed audio comes from a second input that starts later: taking the
         // latest track put a remux with one-second keyframes and +0.6 s of delay one segment
         // late, and the segment wanted was never served.
-        let start = parsed.first(where: \.isVideo)?.presentationOffset ?? parsed.map(\.presentationOffset).max() ?? 0
-        let l = grid.nearestIndex(to: start)
+        let l = Self.landing(of: parsed, startSegment: startSegment, in: grid)
         _landing = l
         return l
+    }
+
+    /// Where a run's first file falls, from its init's tracks.
+    ///
+    /// A run from the film's beginning holds the film's first frames whatever its init says:
+    /// with the first keyframe late (1.5 s) and the second close behind it (2.1 s), the nearest
+    /// segment start to 1.5 was the second segment's, the first was never served, and the film
+    /// couldn't be played from its start (until 1.1.7).
+    ///
+    /// A run started where the picture has already ended writes sound only. Its picture track
+    /// has no edit list and reads as starting at 0, so the run was taken for the film's first
+    /// segment and the one asked for, the film's last, was never served; the sound track says
+    /// where such a run starts.
+    static func landing(of tracks: [MP4Boxes.Track], startSegment: Int, in grid: SegmentGrid) -> Int {
+        if startSegment == 0 { return 0 }
+        let video = tracks.first(where: \.isVideo)
+        let soundPlaced = tracks.filter { !$0.isVideo && $0.hasEditList }
+        if let video, video.hasEditList || soundPlaced.isEmpty { return grid.nearestIndex(to: video.presentationOffset) }
+        let start = (video == nil ? tracks : soundPlaced).map(\.presentationOffset).max() ?? 0
+        return grid.nearestIndex(to: start)
     }
 
     /// The file for planned segment `n`, if this job has produced it.
@@ -736,7 +755,11 @@ final class StreamSession: @unchecked Sendable {
             inf += ",VIDEO-RANGE=SDR"
         }
         if hasSubtitles {
-            s += "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"\(subtitleName)\",LANGUAGE=\"\(subtitleLanguage)\",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"subs.m3u8\"\n"
+            // A track's own title or a subtitle file's name can hold a double quote or a line
+            // break, either of which ends the attribute early and spoils the line.
+            let name = subtitleName.replacingOccurrences(of: "\"", with: "'")
+                .components(separatedBy: .newlines).joined(separator: " ")
+            s += "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"\(name)\",LANGUAGE=\"\(subtitleLanguage)\",DEFAULT=YES,AUTOSELECT=YES,FORCED=NO,URI=\"subs.m3u8\"\n"
             s += "#EXT-X-STREAM-INF:\(inf),SUBTITLES=\"subs\"\nstream.m3u8\n"
         } else {
             s += "#EXT-X-STREAM-INF:\(inf)\nstream.m3u8\n"
@@ -842,18 +865,26 @@ final class StreamSession: @unchecked Sendable {
         let len = Self.subtitleSegmentLength
         let total = max(1, duration)
         var bounds = Array(stride(from: 0.0, to: total, by: len))
-        if let grid, let intro {
-            let at = grid.start(of: intro.atSegment)
+        if let at = introFileTime {
             if at > 0, at < total, !bounds.contains(where: { abs($0 - at) < 0.001 }) { bounds.append(at) }
         }
         bounds.sort()
         return zip(bounds, bounds.dropFirst() + [total]).map { $0..<$1 }
     }
 
+    /// Where in the file the title card goes in, for the subtitles. A card that leads the
+    /// stream is at 0 even when the first segment starts a moment later (a first keyframe at
+    /// 0.2 s): by that segment's start the subtitles had a short piece and a discontinuity
+    /// before the card that the video's playlist, which places the card by segment, doesn't.
+    private var introFileTime: Double? {
+        guard let grid, let intro else { return nil }
+        return intro.atSegment == 0 ? 0 : grid.start(of: intro.atSegment)
+    }
+
     func subtitlePlaylist() -> String {
         let windows = subtitleWindows()
         let intro = self.intro
-        let at = intro.flatMap { i in grid.map { $0.start(of: i.atSegment) } }
+        let at = introFileTime
         let target = max(Int(Self.subtitleSegmentLength), Int((intro?.duration ?? 0).rounded(.up)))
         var s = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:\(target)\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
         var cardPlaced = at == nil

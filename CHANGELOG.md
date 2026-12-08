@@ -3,6 +3,39 @@
 What is new and what was fixed in each version, newest first. Downloads and the notes for
 earlier versions are on the [releases page](https://github.com/leechsoftware/driftcast/releases).
 
+## 1.1.7 (7 December 2026)
+
+### Changed
+
+- **The details panel** shows a video's picture at the top, and is wider for a video's own frame.
+- **The window** widens for the wider panel and narrows again afterward.
+- **Videos that start black** show a real frame in the list and the panel, short clips too.
+- **Subtitle matching** tells apart discs ("CD1", "CD2"), countries ("The Office UK") and more cuts ("Final Cut", "Special Edition").
+
+### Fixes
+
+- **The details panel** no longer spills past the window's edge.
+- **A converted video whose sound outlasts its picture** ends normally instead of with an error.
+- **Videos whose first keyframes come late** play from the start.
+- **A video read from a disk that dropped out** no longer ends early every time after.
+- **A missing file or a sleeping network disk** no longer freezes the app when a video starts.
+- **A resumed video** no longer plays a moment from its beginning first.
+- **Pause on a Chromecast** holds when pressed while the poster is up.
+- **A video that failed** isn't started again when the Chromecast reconnects.
+- **Closing the window or updating while casting** stops the Chromecast.
+- **A video paused on this Mac** lets the Mac sleep.
+- **Forced-only PGS subtitles** are read instead of coming out empty.
+- **DVD subtitle indexes** with accented comments open.
+- **A failed subtitle download** is tried again without using another of the day's downloads.
+- **A subtitle named only for the film** ("Charlotte's Web") or split over several discs isn't installed by itself.
+- **Text read from picture subtitles** is in time in files that don't start at zero.
+- **Music files** aren't shown or looked up as TV episodes.
+- **Numbered films with a year** ("Harry Potter - 02 - Chamber of Secrets (2002)") aren't taken for episodes.
+- **Shows named with hyphens** ("the-sopranos-s01e01") join the right playlist.
+- **Export** reports a damaged watched list instead of saying nothing was played.
+- **The list's highlight** follows the details panel to the next video.
+- **Smaller fixes** to the timeline, the Previous key, the captions menu and audio delay with AirPlay.
+
 ## 1.1.6 (2 December 2026)
 
 ### New

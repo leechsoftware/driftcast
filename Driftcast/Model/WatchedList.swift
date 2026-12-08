@@ -65,7 +65,11 @@ enum WatchedList {
         flush()
         let json = jsonURL(in: folder)
         guard FileManager.default.fileExists(atPath: json.path) else { return [] }
-        return decode(try Data(contentsOf: json))?.entries ?? []
+        // A file that opens but isn't the list (cut short, or edited into something else) is
+        // one that couldn't be read, not an empty list: Export said "No videos have been
+        // played yet" for it.
+        guard let read = decode(try Data(contentsOf: json)) else { throw CocoaError(.fileReadCorruptFile) }
+        return read.entries
     }
 
     /// Adds an entry and rewrites the list. False when it was the same viewing as the last one.

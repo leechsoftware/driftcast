@@ -114,6 +114,8 @@ struct MediaInfo: Hashable, Sendable {
     /// Where the file's own clock starts. Transport streams often start hours in; everything
     /// else in Driftcast counts from the start of the film, so this is subtracted where it matters.
     var startTime: Double = 0
+    /// Thirty days. A longer length read from a file is taken as a damaged header's (`parse`).
+    static let longestBelievable: Double = 30 * 24 * 3600
     /// The title written into the file itself, often its release name
     /// ("The.Sopranos.S04E07.1080p.BluRay.x265-RARBG"). A TV reading the file shows it.
     var embeddedTitle: String? = nil
@@ -367,6 +369,9 @@ actor MediaProbe {
                 continue
             }
         }
+        // A length no film has (a damaged header can say billions of seconds) counts as not
+        // known: the stream's lists have an entry for every few seconds of it.
+        if !duration.isFinite || duration < 0 || duration > MediaInfo.longestBelievable { duration = 0 }
         let bitRate = Int(format["bit_rate"] as? String ?? "")
         let formatTags = format["tags"] as? [String: Any] ?? [:]
         let formatTitle = ((formatTags["title"] ?? formatTags["TITLE"]) as? String)?

@@ -197,6 +197,9 @@ actor PictureSubtitleOCR {
             } else {
                 subtitles = try track.trackData.withUnsafeBytes { (buffer: UnsafeRawBufferPointer) in try VobSub(buffer, track.idxData ?? "") }.subtitles
             }
+            // The file's start is its picture's or sound's: a file with subtitles alone starts
+            // at its first cue, which is no start to count from.
+            if info.video != nil || !info.audio.isEmpty { Self.rebase(subtitles, fileStart: info.startTime) }
         }
         guard !subtitles.isEmpty else { throw Failure.nothingRecognized }
         try Task.checkCancellation()
@@ -228,6 +231,20 @@ actor PictureSubtitleOCR {
         guard !ordered.isEmpty else { throw Failure.nothingRecognized }
         // SRT puts the cues in time order and fixes up missing or overlapping end times.
         return SRT(subtitles: ordered).encoded()
+    }
+}
+
+extension PictureSubtitleOCR {
+    /// Cues read out of the video file are on the file's own clock, which needn't start at
+    /// zero (a file cut from a longer one with its times kept). Playback counts from the
+    /// file's first moment, as ffmpeg does for the text subtitles it takes out, so the cues are
+    /// moved by the file's start: until 1.1.7 such a file's read text came that much late.
+    static func rebase(_ subtitles: [Subtitle], fileStart: Double) {
+        guard fileStart.isFinite, abs(fileStart) > 0.0005 else { return }
+        for subtitle in subtitles {
+            subtitle.startTimestamp = subtitle.startTimestamp.map { max(0, $0 - fileStart) }
+            subtitle.endTimestamp = subtitle.endTimestamp.map { max(0, $0 - fileStart) }
+        }
     }
 }
 

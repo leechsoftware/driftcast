@@ -15,17 +15,25 @@ enum ReleaseMatch {
         if s.isEpisode, v.isEpisode, s.season != v.season || s.episode != v.episode { return false }
         // A whole season's pack ("Show.S04.720p…") is not this episode's subtitle, nor a film's.
         if s.isEpisode != v.isEpisode { return false }
+        // "The Office UK" is not "The Office US": the country is taken out of both titles.
+        if let x = s.country, let y = v.country, x != y { return false }
         let a = words(sub), b = words(vid)
+        // One of a film's two discs has the other's subtitle only by name ("CD1", "CD2").
+        if disc(a) != disc(b) { return false }
+        // What a name says besides its title: "Charlotte's Web (2006)" names no source, though
+        // "web" is one of its words (until 1.1.7 it counted as a streaming copy's name, and a
+        // subtitle called just that was installed by itself).
+        let ra = beyondTitle(a, title: s.title), rb = beyondTitle(b, title: v.title)
         // The same name only says "the same release" when the name names one. "Heat (1995)" is
         // every copy of the film, so a subtitle called that was timed to some other copy, and as
         // a "same release" it was installed by itself, maybe out of sync (2026-12-04): such a
         // name is a close match (`closeness`), offered but never installed by itself.
-        if !a.isEmpty, a == b, hasReleaseInfo(sub, a) || hasReleaseInfo(vid, b) { return true }
+        if !a.isEmpty, a == b, hasReleaseInfo(sub, ra) || hasReleaseInfo(vid, rb) { return true }
         // A group puts out many films, and more than one cut of a film.
         let ta = TitleMatch.normalize(s.title), tb = TitleMatch.normalize(v.title)
         guard ta == tb, cut(a) == cut(b) else { return false }
         guard let g = group(sub), g == group(vid) else { return false }
-        let sa = source(a), sb = source(b)
+        let sa = source(ra), sb = source(rb)
         return sa == nil || sb == nil || sa == sb
     }
 
@@ -41,12 +49,19 @@ enum ReleaseMatch {
         // A show's subtitle often carries the year the show began, not the episode's.
         if !v.isEpisode, let a = s.year, let b = v.year, a != b { return -1 }
         if s.isEpisode, v.isEpisode, s.season != v.season || s.episode != v.episode { return -1 }
+        if let x = s.country, let y = v.country, x != y { return -1 }
         let a = words(sub), b = words(vid)
         if cut(a) != cut(b) { return -1 }
+        if let x = disc(a), let y = disc(b), x != y { return -1 }
         // The video's own name with nothing in it to say which release ("Heat (1995)"): near,
         // but not the same release (`isSameRelease`), so it is offered and never installed by itself.
         if !a.isEmpty, a == b { return 1 }
-        guard let sa = source(a), let sb = source(b) else {
+        // Another film's or show's name ("Alien 3" for "Alien", found by the same search) says
+        // nothing about this one, whatever it was taken from (until 1.1.7 a shared source made
+        // it a close match).
+        let ta = TitleMatch.normalize(s.title), tb = TitleMatch.normalize(v.title)
+        if !ta.isEmpty, !tb.isEmpty, ta != tb { return 0 }
+        guard let sa = source(beyondTitle(a, title: s.title)), let sb = source(beyondTitle(b, title: v.title)) else {
             // Two shared words, one of them more telling than a resolution or a codec: half the
             // subtitles of a film share "1080p" and "x264" with any copy of it.
             let shared = sharedTagWords(sub, with: vid)
@@ -110,15 +125,46 @@ enum ReleaseMatch {
     }
 
     /// The words that name a longer or different cut of a film, which is timed differently
-    /// ("Extended", "Unrated", "Director's Cut"). None means the cut shown in cinemas.
+    /// ("Extended", "Unrated", "Director's Cut" or "DC", and since 1.1.7 "Final Cut", "Ultimate
+    /// Edition", "Special Edition", "Alternate Cut", "Assembly Cut", "Rogue Cut": those by the
+    /// word before "cut", "edition" or "version", since "final" and "special" alone are in many
+    /// titles). None means the cut shown in cinemas.
     static func cut(_ words: [String]) -> Set<String> {
-        var found = Set(words).intersection(["extended", "unrated", "uncut", "redux", "directors", "director"])
+        var found = Set(words).intersection(["extended", "unrated", "uncut", "redux", "directors", "director", "dc"])
         if found.remove("director") != nil { found.insert("directors") }
+        if found.remove("dc") != nil { found.insert("directors") }
+        for (word, next) in zip(words, words.dropFirst()) where ["cut", "edition", "version"].contains(next) {
+            if ["final", "ultimate", "special", "alternate", "assembly", "rogue"].contains(word) { found.insert(word) }
+        }
         return found
+    }
+
+    /// Which disc of a film split over two or more its name gives: "CD1", "Disc 2". Each disc has
+    /// a subtitle file of its own, timed from that disc's start.
+    static func disc(_ words: [String]) -> Int? {
+        for (i, word) in words.enumerated() {
+            for prefix in ["cd", "disc", "disk"] where word.hasPrefix(prefix) {
+                let rest = word.dropFirst(prefix.count)
+                if !rest.isEmpty, rest.count <= 2, let n = Int(rest) { return n }
+                if rest.isEmpty, i + 1 < words.count, words[i + 1].count <= 2, let n = Int(words[i + 1]) { return n }
+            }
+        }
+        return nil
+    }
+
+    /// A name's words without its title's, each taken out once: what is left describes the
+    /// release ("Charlottes.Web.2006.WEB.x264-GRP" keeps its second "web").
+    static func beyondTitle(_ words: [String], title: String) -> [String] {
+        var rest = words
+        for word in Self.words(title) {
+            if let at = rest.firstIndex(of: word) { rest.remove(at: at) }
+        }
+        return rest
     }
 
     /// Whether a name says which release it is: a release group or a source ("BluRay",
     /// "WEB-DL", "HDTV"). A resolution and a codec alone don't; most copies share them.
+    /// `words` are the name's without its title's (`beyondTitle`).
     static func hasReleaseInfo(_ name: String, _ words: [String]) -> Bool {
         group(name) != nil || source(words) != nil
     }

@@ -51,7 +51,9 @@ final class PlaybackController: ObservableObject {
     }
 
     @Published private(set) var output: PlaybackOutput = .local
-    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle {
+        didSet { if (phase == .paused) != (oldValue == .paused) { keepAwakeAsNeeded() } }
+    }
     @Published private(set) var nowPlaying: MediaItem?
     @Published private(set) var info: MediaInfo?
     @Published private(set) var plan: StreamPlan?
@@ -86,6 +88,8 @@ final class PlaybackController: ObservableObject {
     /// ago may not be on the screen yet.
     private var videoWindowShut = false
     var isScrubbing = false
+    /// Whether a Chromecast link that comes back starts the video again (`handle`).
+    private var resumeOnReconnect = true
     /// What the TV's pause and seek panel shows for the video playing (`MediaItem.tvLines`).
     private var tvLines: (title: String, subtitle: String?)?
     /// Whether those lines were made for a film found online with its poster card on.
@@ -165,6 +169,7 @@ final class PlaybackController: ObservableObject {
         localTarget.onExternalChange = { [weak self] active in
             guard let self else { return }
             self.isAirPlaying = active
+            self.keepAwakeAsNeeded()
             self.airPlayExpectedSince = active ? Date() : nil
             self.airPlayProblem = nil
             // AirPlay ended (from the TV, say) and AVPlayer carries on here: with the video
@@ -197,8 +202,10 @@ final class PlaybackController: ObservableObject {
             appliedSubtitleScale = scale
             target.setSubtitleScale(scale)
         }
-        guard let planned = plannedSettings, EncoderSettings.current() != planned else { return }
+        // Canceled first: a setting switched on and back off within the second left the reload
+        // it had asked for to go ahead, for no change.
         settingsWork?.cancel()
+        guard let planned = plannedSettings, EncoderSettings.current() != planned else { return }
         settingsWork = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard !Task.isCancelled, let self, self.nowPlaying != nil else { return }
@@ -208,6 +215,15 @@ final class PlaybackController: ObservableObject {
 
     /// Keeps the Mac awake while a stream is being served to a device.
     private func setStreaming(_ on: Bool) {
+        servingStream = on
+        keepAwakeAsNeeded()
+    }
+
+    /// A video paused on this Mac itself needs nothing from it and lets it sleep: until 1.1.7
+    /// one left paused (its window closed, say) kept the Mac awake until Stop or Quit. A TV
+    /// paused on a stream from here still needs the Mac.
+    private func keepAwakeAsNeeded() {
+        let on = servingStream && !(phase == .paused && output == .local && !isAirPlaying)
         if on, activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(options: [.idleSystemSleepDisabled, .userInitiated], reason: "Streaming video to a device")
         } else if !on, let a = activity {
@@ -215,6 +231,7 @@ final class PlaybackController: ObservableObject {
             activity = nil
         }
     }
+    private var servingStream = false
 
     private var target: PlaybackTarget {
         if case .cast = output, let c = castTarget { return c }
@@ -355,6 +372,7 @@ final class PlaybackController: ObservableObject {
         // The details panel follows playback unless another video was picked out in the list.
         if infoItem == nil || infoItem?.id == nowPlaying?.id { infoItem = item }
         if fresh {
+            isScrubbing = false   // a drag the last video's end cut off (see `finishStop`)
             tracksOwed = item.id
             firstStartOwed = item.id
             progressSetByHand = nil
@@ -436,13 +454,21 @@ final class PlaybackController: ObservableObject {
 
         do {
             guard FFmpeg.isAvailable else { throw FFmpegError.notFound }
-            guard item.exists else { throw FFmpegError.failed("\(item.url.lastPathComponent) couldn't be found. It may have been moved or deleted.") }
+            // Asked away from the main thread, as the probe is: on a disk that has stopped
+            // answering (a NAS gone to sleep) this line held the whole app, Stop included,
+            // before the probe's own time limit could count.
+            let exists = await Task.detached(priority: .userInitiated) { item.exists }.value
+            if stale() { return }
+            guard exists else { throw FFmpegError.failed("\(item.url.lastPathComponent) couldn't be found. It may have been moved or deleted.") }
             let info = try await MediaProbe.shared.probe(item.url)
             if stale() { return }
             self.info = info
             duration = info.duration
             if tracksOwed == item.id {
-                subtitleChoices = SubtitleChoice.available(for: item, info: info)
+                // The video's folder is listed for subtitle files: off the main thread too.
+                let choices = await Task.detached(priority: .userInitiated) { SubtitleChoice.available(for: item, info: info) }.value
+                if stale() { return }
+                subtitleChoices = choices
                 audioIndex = Self.preferredAudio(info)?.index
                 let audio = info.audio.first { $0.index == audioIndex }
                 let automatic = Self.startingSubtitle(subtitleChoices, audio: audio, added: item.extraSubtitles)
@@ -540,7 +566,8 @@ final class PlaybackController: ObservableObject {
             if plan.mode == .hls {
                 if let v = info.video, plan.isCopyingVideo {
                     phase = .preparing("Indexing keyframes…")
-                    let keyframes = try await KeyframeIndex.shared.keyframes(for: item.url, streamIndex: v.index)
+                    let keyframes = try await KeyframeIndex.shared.keyframes(for: item.url, streamIndex: v.index,
+                                                                                   end: info.duration > 0 ? info.startTime + info.duration : nil)
                     if stale() { return }
                     grid = .keyframes(keyframes.map { $0 - info.startTime }, duration: info.duration)
                 } else {
@@ -556,6 +583,9 @@ final class PlaybackController: ObservableObject {
             // in most cases; a video played the moment it was added waits a few seconds for the
             // lookup its playlist row started, rather than showing a frame instead of the poster.
             var details = await MetadataLookup.shared.cached(for: item.url)
+            // Stop pressed meanwhile: going on would write "Looking up details…" over the
+            // stopped player, which then took neither Play nor Space.
+            if stale() { return }
             if details == nil, MetadataLookup.isEnabled, cardWanted || !isLocal {
                 phase = .preparing("Looking up details…")
                 details = await MetadataLookup.shared.details(for: item.url, within: 6)
@@ -688,6 +718,10 @@ final class PlaybackController: ObservableObject {
             castReconnecting = false
             // Nothing is being served any more: the Mac may sleep again.
             if session == nil { setStreaming(false) }
+            // Failed before the device was asked: it still has the last video (this load took
+            // that one's stream away at its start), which would play on from what it had
+            // read, with the bar showing this video's error and nothing to pause it with.
+            if !loadSent { target.stop() }
             ErrorLog.record("Playback", "\(item.url.lastPathComponent) on \(outputName)", error: error)
             // The device was asked and refused the video itself (its format or codec): tried
             // again converted, once. Not when it couldn't reach the stream, lost its connection
@@ -791,14 +825,22 @@ final class PlaybackController: ObservableObject {
         if let v = s.volume, v != volume, Date().timeIntervalSince(lastVolumeChange) > 1.5 { volume = v }
         if let m = s.muted, m != deviceMuted, Date().timeIntervalSince(lastVolumeChange) > 1.5 { deviceMuted = m }
         if s.reconnecting {
-            if nowPlaying != nil, !castReconnecting { castReconnecting = true }
+            if nowPlaying != nil, !castReconnecting {
+                castReconnecting = true
+                // A video that had already failed with the link up (stopped from another
+                // device, refused by the TV) is not what the link coming back should start:
+                // it loaded over whatever the TV was showing by then.
+                if case .failed = phase { resumeOnReconnect = false } else { resumeOnReconnect = true }
+            }
             return
         }
         if s.reconnected || s.error != nil, castReconnecting { castReconnecting = false }
         if s.reconnected {
+            let resume = resumeOnReconnect
+            resumeOnReconnect = true
             if case .preparing = phase { return }
             // Loaded again where it was, and left paused if it was paused.
-            if let item = nowPlaying { restart(item, at: position) }
+            if resume, let item = nowPlaying { restart(item, at: position) }
             return
         }
         guard let session, nowPlaying != nil else { return }
@@ -1018,6 +1060,9 @@ final class PlaybackController: ObservableObject {
         tracksOwed = nil
         firstStartOwed = nil
         progressSetByHand = nil
+        // A drag on the timeline that the stop cut off never ends (the bar is disabled under
+        // it): left set, every later video's position stood still and was saved wrong.
+        isScrubbing = false
         target.stop()
         teardownSession()
         nowPlaying = nil
@@ -1069,6 +1114,9 @@ final class PlaybackController: ObservableObject {
     }
 
     func previous() {
+        // Nothing playing (after Stop): the keyboard's Previous key started the video before
+        // the stopped one; the buttons and the menu are off then.
+        guard nowPlaying != nil else { return }
         if position > 8 || queueIndex == 0 {
             seek(to: 0)
             if let item = nowPlaying { library.revealItem(item.id) }
@@ -1305,7 +1353,10 @@ final class PlaybackController: ObservableObject {
 
     /// Saves the audio adjustments for the screen they were made on (2026-12-04).
     private func keepOptions() {
-        let key = optionsKey ?? screenKey
+        // The screen in use now. `optionsKey` is the screen of the last load, and AirPlay
+        // turned on or off since then changes the screen without a load: a delay set for the
+        // TV was saved for this Mac, and dropped when the stream came up again.
+        let key = screenKey
         optionsKey = key
         var all = Self.savedOptions()
         all[key] = options == PlaybackOptions() ? nil : options

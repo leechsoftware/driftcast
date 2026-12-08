@@ -16,6 +16,9 @@ enum MP4Boxes {
         var presentationOffset: Double
         /// A picture track (handler `vide`), as opposed to sound.
         var isVideo = false
+        /// The track has an edit list. One with no frames in the file (a picture track in a
+        /// run started after the picture's end) has none, and its offset reads as 0.
+        var hasEditList = false
     }
 
     private static func u32(_ d: Data, _ o: Int) -> UInt32 {
@@ -54,7 +57,7 @@ enum MP4Boxes {
                     let v = d[s + h]
                     movieTimescale = u32(d, s + h + (v == 1 ? 20 : 12))
                 } else if type == "trak" {
-                    var id: UInt32 = 0, ts: UInt32 = 0, empty = 0.0, mediaTime = 0.0, isVideo = false
+                    var id: UInt32 = 0, ts: UInt32 = 0, empty = 0.0, mediaTime = 0.0, isVideo = false, edited = false
                     boxes(d, s + h, e) { type, h, s, e in
                         if type == "tkhd" {
                             let v = d[s + h]
@@ -72,6 +75,7 @@ enum MP4Boxes {
                         } else if type == "edts" {
                             boxes(d, s + h, e) { type, h, s, _ in
                                 guard type == "elst" else { return }
+                                edited = true
                                 let v = d[s + h]
                                 let n = Int(u32(d, s + h + 4))
                                 var p = s + h + 8
@@ -93,7 +97,10 @@ enum MP4Boxes {
                             }
                         }
                     }
-                    if ts > 0 { result.append(Track(id: id, timescale: ts, presentationOffset: empty - mediaTime / Double(ts), isVideo: isVideo)) }
+                    if ts > 0 {
+                        result.append(Track(id: id, timescale: ts, presentationOffset: empty - mediaTime / Double(ts), isVideo: isVideo,
+                                            hasEditList: edited))
+                    }
                 }
             }
         }

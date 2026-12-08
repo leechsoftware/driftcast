@@ -668,7 +668,13 @@ final class CastTarget: PlaybackTarget {
     }
 
     func play() { mediaCommand("PLAY") }
-    func pause() { mediaCommand("PAUSE") }
+    /// Ends the poster's hold too: with it left running, the receiver's "paused" went on
+    /// being reported as "starting", and the hold's end sent Play, undoing a Pause pressed
+    /// while the poster was up.
+    func pause() {
+        holdUntil = nil
+        mediaCommand("PAUSE")
+    }
     func seek(to seconds: Double) { mediaCommand("SEEK", ["currentTime": max(0, seconds)]) }
 
     func stop() {

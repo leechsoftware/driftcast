@@ -68,7 +68,10 @@ enum SeriesName {
 
     /// The show's name when the file name carries an episode marker, otherwise nil.
     static func title(fromFileName name: String) -> String? {
-        let s = normalize(name)
+        // Words written with hyphens are read as the list reads them: "the-sopranos-s01e01"
+        // was shown as "The Sopranos S1 E1" and put in a playlist called "The-Sopranos S1",
+        // beside the "The Sopranos S1" it belonged in (until 1.1.7).
+        let s = normalize(MediaTitle.wordsFromSlug(name))
         let whole = NSRange(s.startIndex..., in: s)
         // The marker that comes first in the name, and which kind it is.
         let found = markers.enumerated().compactMap { kind, marker in
@@ -82,7 +85,7 @@ enum SeriesName {
     /// For names without episode markers ("Lecture 01", "Lecture 02"): what they all start
     /// with, if that is most of the name rather than a shared "The".
     static func commonTitle(_ names: [String]) -> String? {
-        let cleaned = names.map(normalize)
+        let cleaned = names.map { normalize(MediaTitle.wordsFromSlug($0)) }
         guard cleaned.count >= 2, Set(cleaned.map { $0.lowercased() }).count >= 2, var prefix = cleaned.first else { return nil }
         for name in cleaned.dropFirst() {
             prefix = String(zip(prefix, name).prefix { $0.0.lowercased() == $0.1.lowercased() }.map(\.0))

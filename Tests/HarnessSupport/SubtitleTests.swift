@@ -208,9 +208,12 @@ private struct PGSObject {
 /// A display set that shows `objects`: composition, window, palette (0 clear, 1 white), the objects
 /// (split into fragments of `fragmentSize` bytes if given) and the end segment.
 private func pgsShow(_ objects: [PGSObject], composition: Int, fragmentSize: Int? = nil,
-                     brokenRLE: Bool = false) -> [Segment] {
+                     brokenRLE: Bool = false, flag: UInt8 = 0, crop: (x: Int, y: Int, width: Int, height: Int)? = nil) -> [Segment] {
     var pcs = u16(1280) + u16(720) + [0x10] + u16(composition) + [0x80, 0, 0, UInt8(objects.count)]
-    for object in objects { pcs += u16(object.id) + [0, 0] + u16(object.x) + u16(object.y) }
+    for object in objects {
+        pcs += u16(object.id) + [0, flag] + u16(object.x) + u16(object.y)
+        if let crop { pcs += u16(crop.x) + u16(crop.y) + u16(crop.width) + u16(crop.height) }
+    }
     var segments: [Segment] = [(0x16, pcs)]
     var wds: [UInt8] = [UInt8(objects.count)]
     for (i, object) in objects.enumerated() { wds += [UInt8(i)] + u16(object.x) + u16(object.y) + u16(object.width) + u16(object.height) }
@@ -479,6 +482,22 @@ private func pgsParserChecks(_ work: URL) {
           && pair.map { $0.startTimestamp ?? -1 } == [1, 5, 8],
           "PGS: a display set with two objects is one picture holding both (\(pair.first?.imageWidth ?? 0)x\(pair.first?.imageHeight ?? 0), want \(width)x\(height)), and the cues after it are still read (\(pair.count))")
 
+    // An object's flags in the composition: 0x40 marks a forced line and adds nothing, 0x80 a cropped
+    // one and adds eight bytes. Until 1.1.7 the two were taken for each other, and every forced line
+    // (too short for the crop it was thought to have) was dropped.
+    let forcedLine = PGSObject(text: "A forced line")
+    let forced = supData([(1, pgsShow([forcedLine], composition: 0, flag: 0x40)), (3, pgsClear(composition: 1))]
+        + pgsSets([(5, 7, "A plain one after it")]).map { (time: $0.time, segments: $0.segments) })
+    let forcedRead = (try? subtitles(forced)) ?? []
+    check(forcedRead.count == 2 && forcedRead.first?.imageWidth == forcedLine.width && forcedRead.map { $0.startTimestamp ?? -1 } == [1, 5],
+          "PGS: a forced line is read like any other (\(forcedRead.count) cues, the first \(forcedRead.first?.imageWidth ?? 0) wide, want \(forcedLine.width))")
+    let half = forcedLine.width / 2
+    let croppedSet = supData([(1, pgsShow([forcedLine], composition: 0, flag: 0x80, crop: (0, 0, half, forcedLine.height))),
+                              (3, pgsClear(composition: 1))])
+    let croppedRead = (try? subtitles(croppedSet)) ?? []
+    check(croppedRead.count == 1 && croppedRead.first?.imageWidth == half && croppedRead.first?.imageHeight == forcedLine.height,
+          "PGS: a cropped object shows only its cropped part (\(croppedRead.first?.imageWidth ?? 0)x\(croppedRead.first?.imageHeight ?? 0), want \(half)x\(forcedLine.height))")
+
     // One object sent in three fragments.
     let fragmented = supData([(2, pgsShow([PGSObject(text: "Sent in three pieces")], composition: 0, fragmentSize: 1500)),
                               (4, pgsClear(composition: 1))])
@@ -545,6 +564,17 @@ private func vobSubParserChecks(_ work: URL) {
     let rendered = renderText("First DVD line")
     check(vob?.subtitles.first?.imageWidth == rendered.width && vob?.subtitles.first?.imageHeight == rendered.height,
           "VobSub: picture size from the display area (\(vob?.subtitles.first?.imageWidth ?? 0)x\(vob?.subtitles.first?.imageHeight ?? 0))")
+
+    // An index with a comment in Windows-1252, which isn't UTF-8 (an old ripper's "# Français"):
+    // only its ASCII lines matter. Until 1.1.7 the whole index couldn't be read.
+    let latinURL = work.appendingPathComponent("latin.idx")
+    var latinLines = index
+    latinLines.insert("# Fran\u{E7}ais", at: 1)
+    try! latinLines.joined(separator: "\n").data(using: .isoLatin1)!.write(to: latinURL)
+    try! subData.write(to: work.appendingPathComponent("latin.sub"))
+    check(String(data: (try? Data(contentsOf: latinURL)) ?? Data(), encoding: .utf8) == nil
+          && (try? VobSub(work.appendingPathComponent("latin.sub"), latinURL))?.subtitles.count == 2,
+          "VobSub: an index that isn't UTF-8 is still read")
 
     // Windows line breaks and two languages; langidx picks French.
     var interleaved: [UInt8] = []

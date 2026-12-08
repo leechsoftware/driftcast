@@ -48,6 +48,15 @@ struct PlaylistView: View {
                 // Not while a title is being typed: Delete then belongs to the text.
                 .onDeleteCommand { if editingID == nil { library.remove(selection, from: playlist.id) } }
                 .onChange(of: selection) { _ in showSelected() }
+                // And the other way round: the panel went to another video by itself (the next
+                // one started, or Play was chosen on a row that wasn't selected) while the one
+                // row selected was the video it showed. The highlight goes with it; left behind,
+                // Return and Delete acted on the old row while the panel and ⌘I showed the new.
+                .onChange(of: player.infoItem?.id) { id in
+                    guard let id, selection.count == 1, !selection.contains(id),
+                          playlist.items.contains(where: { $0.id == id }) else { return }
+                    selection = [id]
+                }
                 .modifier(ListKeys(isTyping: editingID != nil, onSpace: { player.togglePause() }, onReturn: {
                     guard let item = playlist.items.first(where: { selection.contains($0.id) }) else { return false }
                     player.play(item, queue: playlist.items)

@@ -10,6 +10,12 @@ struct ContentView: View {
     /// thread, and again each time Driftcast comes forward. Asked on every redraw of the window,
     /// it read the disk each time (2026-12-04).
     @State private var ffmpegMissing = false
+    /// The details panel shows a frame from a plain video and is wider (`DetailsShowsFrame`).
+    @State private var detailsWide = false
+    /// What the window was given for the wider panel: how many points, how far it was moved
+    /// left to stay on the screen, and the frame it was left with. Given back when the panel
+    /// narrows again (the user's request, 2026-12-07: "it should" shrink back).
+    @State private var grownForFrame: (by: CGFloat, shifted: CGFloat, frame: NSRect)?
 
     /// The narrowest the window goes with the details panel shown: the sidebar (220), the panel
     /// (330) and about 400 for the playlist, which leaves a video's name about 180 points. At
@@ -17,6 +23,18 @@ struct ContentView: View {
     /// the panel is shown rather than folding it away by itself, so the panel stays where the
     /// person put it.
     static let narrowestWithDetails: CGFloat = 960
+
+    /// The details panel: 330 points for a film's or show's poster, 420 for a frame from a
+    /// plain video, which is wide rather than tall (the user's request, 2026-12-05).
+    static let detailsWidth: CGFloat = 330
+    static let detailsWidthForFrame: CGFloat = 420
+
+    /// The narrowest the window goes as things are: the wider panel takes its extra room from
+    /// the window, not from the playlist's names.
+    private var narrowest: CGFloat {
+        guard showDetails else { return 820 }
+        return Self.narrowestWithDetails + (detailsWide ? Self.detailsWidthForFrame - Self.detailsWidth : 0)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -31,17 +49,35 @@ struct ContentView: View {
                     if showDetails {
                         Divider()
                         DetailsView()
-                            .frame(width: 330)
+                            .frame(width: detailsWide ? Self.detailsWidthForFrame : Self.detailsWidth)
                             .transition(.move(edge: .trailing))
                     }
                 }
                 .animation(.easeInOut(duration: 0.2), value: showDetails)
+                .animation(.easeInOut(duration: 0.2), value: detailsWide)
+                .onPreferenceChange(DetailsShowsFrame.self) { asked in
+                    // Not on a screen the wider window wouldn't fit (a small MacBook at its
+                    // largest text size is 1024 points across).
+                    let wide = asked && screenFitsWidePanel
+                    guard wide != detailsWide else { return }
+                    // The window as it is before the wider panel asks for more room, so that
+                    // what it gains can be given back, whoever makes the room.
+                    let before = wide ? resizableWindow?.frame : nil
+                    detailsWide = wide
+                    if wide {
+                        DispatchQueue.main.async { widenForDetails(from: before) }
+                    } else {
+                        // A moment first: arrowing down a list of films and plain videos would
+                        // otherwise resize the window at every row.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { narrowAfterFrame() }
+                    }
+                }
             }
             Divider()
             NowPlayingBar()
                 .zIndex(1)
         }
-        .frame(minWidth: showDetails ? Self.narrowestWithDetails : 820, minHeight: 460)
+        .frame(minWidth: narrowest, minHeight: 460)
         .onChange(of: showDetails) { shown in if shown { DispatchQueue.main.async { widenForDetails() } } }
         .capturingSettingsOpener()
         .onChange(of: player.videoWindowRequest) { _ in
@@ -86,17 +122,71 @@ struct ContentView: View {
         if missing != ffmpegMissing { ffmpegMissing = missing }
     }
 
+    private var mainWindow: NSWindow? {
+        NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true })
+    }
+
+    /// The main window, when it can be resized from here (not full screen, not in the Dock).
+    private var resizableWindow: NSWindow? {
+        guard let window = mainWindow, !window.styleMask.contains(.fullScreen), !window.isMiniaturized else { return nil }
+        return window
+    }
+
+    /// Whether the window's screen has room for the window at its least width with the wider panel.
+    private var screenFitsWidePanel: Bool {
+        guard let screen = mainWindow?.screen?.visibleFrame else { return true }
+        return screen.width >= Self.narrowestWithDetails + Self.detailsWidthForFrame - Self.detailsWidth
+    }
+
     /// Makes the window wide enough for the details panel when it is shown in a narrower one,
-    /// keeping its left edge, or as much of the window on the screen as there is room for.
-    private func widenForDetails() {
-        guard let window = NSApp.windows.first(where: { $0.identifier?.rawValue.hasPrefix("main") == true }),
-              !window.styleMask.contains(.fullScreen), !window.isMiniaturized,
-              window.contentLayoutRect.width < Self.narrowestWithDetails - 0.5 else { return }
+    /// or grows wider for a video's frame, keeping its left edge, or as much of the window on
+    /// the screen as there is room for. The room made for showing the panel stays (the playlist
+    /// keeps it); the room made for a video's frame is noted, and `narrowAfterFrame` gives it
+    /// back. `before` is the window as it was when the panel asked to be wider.
+    private func widenForDetails(from before: NSRect? = nil) {
+        let wanted = narrowest
+        guard let window = resizableWindow else { return }
         var frame = window.frame
-        frame.size.width += Self.narrowestWithDetails - window.contentLayoutRect.width
-        if let screen = window.screen?.visibleFrame, frame.maxX > screen.maxX {
+        if window.contentLayoutRect.width < wanted - 0.5 { frame.size.width += wanted - window.contentLayoutRect.width }
+        // Back onto the screen when it grew past the right edge: here, or by itself before
+        // this ran (it grows to the right). A window the person put partly off the screen and
+        // that didn't grow stays where it is.
+        let grew = frame.width - (before?.width ?? window.frame.width) > 0.5
+        if grew, let screen = window.screen?.visibleFrame, frame.maxX > screen.maxX {
             frame.origin.x = max(screen.minX, screen.maxX - frame.width)
         }
+        if !Self.same(frame, window.frame) { window.setFrame(frame, display: true, animate: true) }
+        // What the wider panel cost the window, measured rather than taken from the lines
+        // above: a window also grows by itself to its contents' least width, and then there is
+        // nothing left to add here. Never more than the panel's own extra width.
+        guard detailsWide, let before else { return }
+        let gained = window.frame.width - before.width
+        guard gained > 0.5 else { return }
+        // Still as an earlier turn left it (wide, narrow and wide again in quick succession,
+        // with nothing given back in between): the two add up.
+        let earlier = grownForFrame.flatMap { Self.same($0.frame, before) ? $0 : nil }
+        grownForFrame = (min(Self.detailsWidthForFrame - Self.detailsWidth, (earlier?.by ?? 0) + gained),
+                         (earlier?.shifted ?? 0) + max(0, before.minX - window.frame.minX), window.frame)
+    }
+
+    private static func same(_ a: NSRect, _ b: NSRect) -> Bool {
+        abs(a.minX - b.minX) < 0.5 && abs(a.minY - b.minY) < 0.5 && abs(a.width - b.width) < 0.5 && abs(a.height - b.height) < 0.5
+    }
+
+    /// The panel is back to a poster's width: the window gives back what it took for the
+    /// video's frame, and goes back where it was if it had been moved to fit on the screen.
+    /// A window resized by hand since then is the person's own size and is left alone; one only
+    /// moved gets narrower where it is.
+    private func narrowAfterFrame() {
+        // Wide again already (two videos picked quickly): the room is still in use.
+        guard !detailsWide, let grown = grownForFrame else { return }
+        grownForFrame = nil
+        guard let window = resizableWindow, abs(window.frame.width - grown.frame.width) < 0.5 else { return }
+        let give = min(grown.by, window.contentLayoutRect.width - narrowest)
+        guard give > 0.5 else { return }
+        var frame = window.frame
+        frame.size.width -= give
+        if abs(frame.origin.x - grown.frame.origin.x) < 0.5 { frame.origin.x += min(grown.shifted, give) }
         window.setFrame(frame, display: true, animate: true)
     }
 }

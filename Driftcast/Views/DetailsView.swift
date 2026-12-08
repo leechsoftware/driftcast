@@ -31,6 +31,11 @@ struct DetailsView: View {
     /// True when `poster` is a picture taken from the video file itself, no poster having
     /// been found online.
     @State private var posterIsCapture = false
+    /// The panel shows a frame from the video (a plain video, or a film with no poster), and
+    /// asks the window for more room (`DetailsShowsFrame`). Kept from one video to the next
+    /// until the next one's picture is known, so going from one such video to another doesn't
+    /// narrow the panel and widen it again.
+    @State private var showsFrame = false
     @State private var still: NSImage?
     /// True when an episode's picture was asked for and didn't come.
     @State private var stillLoadFailed = false
@@ -74,6 +79,10 @@ struct DetailsView: View {
             if pinned == nil { panelHeader }
             content
         }
+        .preference(key: DetailsShowsFrame.self, value: item != nil && showsFrame)
+        // Kept from one video to the next, not across an empty panel: the next video shown
+        // (a film, say) would ask for the wider panel until its poster came.
+        .onChange(of: item == nil) { empty in if empty { showsFrame = false } }
     }
 
     /// The panel's header, with the control that folds the panel away (the toolbar button and
@@ -111,7 +120,6 @@ struct DetailsView: View {
                                 artwork
                                 heading(item)
                                 if !hideNotices { captionsLine(proxy) }
-                                captureBelow(item)
                                 if let found = details {
                                     // Wikipedia's words, once they are in (`leads`).
                                     let details = withLeads(found)
@@ -139,12 +147,19 @@ struct DetailsView: View {
                                 // "Not this title? Search again…" (and "Search by Title…") was
                                 // here; taken out with its search at the user's word, 2026-11-29.
                                 Divider()
-                                FileInfoSection(item: item, info: info, error: infoError, choices: captionChoices)
+                                // The library's copy, as below: in the Details window `item` is the
+                                // video as it was when the window opened, without a subtitle file
+                                // added since, and the notes then spoke of other opening captions
+                                // than the section under them.
+                                FileInfoSection(item: current(item), info: info, error: infoError, choices: captionChoices)
                                 actions(item)
                                 if !hideNotices {
+                                    // Each video its own: what the card holds (a failed
+                                    // download's words) isn't carried over to the next one.
                                     OnlineSubtitlesCard(item: current(item),
                                                         language: captionsMissing ? captionLanguage : nil,
                                                         seeAll: { searching = true })
+                                        .id(item.url)
                                     SubtitleSection(item: current(item), choices: captionChoices,
                                                     audio: info.flatMap { PlaybackController.preferredAudio($0) },
                                                     probing: captionsProbing,
@@ -154,7 +169,10 @@ struct DetailsView: View {
                                 }
                             }
                             .padding(16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            // Never wider than the panel (2026-12-05: a row of buttons wider
+                            // than the panel made the whole column wider, and it spilled over
+                            // the list and past the window's edge).
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                             .id("top")
                             // Room for the floating arrow under the last line, so at the foot
                             // it doesn't sit on the captions section.
@@ -178,15 +196,7 @@ struct DetailsView: View {
             .onChange(of: onlineDetails) { on in if on { Task { await load(item) } } }
             // A subtitle file attached to the video (downloaded, or chosen from the disk). Its
             // folder is listed away from the main thread, as in `loadInfo`.
-            .onChange(of: current(item).extraSubtitles) { _ in
-                guard let info else { return }
-                let shown = current(item)
-                relisting?.cancel()
-                relisting = Task { @MainActor in
-                    let choices = await Self.subtitleChoices(for: shown, info: info)
-                    if isShowing(shown), self.info == info { fileChoices = choices }
-                }
-            }
+            .onChange(of: current(item).extraSubtitles) { _ in relistSubtitles(item) }
         } else {
             EmptyStateView(title: "No Video Selected", systemImage: "info.circle",
                            message: "Select a video to see its poster, plot, ratings and what's in the file.")
@@ -254,6 +264,7 @@ struct DetailsView: View {
                                         announces: player.nowPlaying?.url != item.url || player.remoteDeviceName != nil,
                                         compact: true,
                                         seeAll: { searching = true })
+                        .id(item.url)
                 } else if let file = downloadedSubtitle, online.installedByItself(file) {
                     // Where the found pill was (the user's request, 2026-12-01).
                     AutoInstalledPill()
@@ -265,6 +276,7 @@ struct DetailsView: View {
                 // "Add now" in its place when an exact or same-release match was found online. First, so a
                 // subtitle downloaded in another language doesn't put "Remove" in its place.
                 CaptionsLineButton(item: current(item), language: captionLanguage) { scrollToCaptions(proxy) }
+                    .id(item.url)
             } else if let file = downloadedSubtitle, let item {
                 // "Add now" turns into "Remove" once they are on, added by hand or by themselves
                 // (the user's request, 2026-12-01). Removed, they aren't put back by themselves.
@@ -330,9 +342,12 @@ struct DetailsView: View {
             RoundedRectangle(cornerRadius: 8).fill(.quaternary).aspectRatio(16.0 / 9, contentMode: .fit)
         }
         if let poster {
-            // (A film's picture taken from the file is further down: `captureBelow`. With an
-            // episode's own picture, a poster is beside the title and a capture isn't needed.)
-            if !capturePlacedBelow, !episodeHasPicture { picture(poster) }
+            // A poster, or for a plain video (or a film with no poster) a frame from the file:
+            // the one its row in the list shows. At the top either way, with the title and the
+            // captions line under it (the user's call, 2026-12-05; a film's frame went under
+            // the captions line from 2026-11-22). With an episode's own picture, a poster is
+            // beside the title and a frame isn't needed.
+            if !episodeHasPicture { picture(poster) }
         } else if episodeHasPicture {
             EmptyView()
         } else {
@@ -363,20 +378,12 @@ struct DetailsView: View {
     /// The show's poster goes small, under the episode's name, when the episode's picture has the top.
     private var posterBesideTitle: Bool { episodeHasPicture && poster != nil && !posterIsCapture }
 
-    /// Whether the video is a film and not an episode of a show: by what was found online,
-    /// else by its name.
-    private var isFilm: Bool {
-        !(details?.isEpisode ?? parsed?.isEpisode ?? item?.parsedTitle.isEpisode ?? false)
-    }
+    /// The picture at the top is a frame from the video.
+    private var frameOnTop: Bool { poster != nil && posterIsCapture && !episodeHasPicture }
 
-    /// A film with no poster shows a picture taken from the file. That one doesn't go at the
-    /// top of the panel, where a poster would, but under the captions line (the user's call,
-    /// 2026-11-22). A real poster, and anything for an episode, stays at the top.
-    private var capturePlacedBelow: Bool { posterIsCapture && isFilm }
-
-    @ViewBuilder private func captureBelow(_ item: MediaItem) -> some View {
-        if capturePlacedBelow, let poster { picture(poster) }
-    }
+    /// ...and it is wider than tall. A phone video held upright is no bigger in a wider panel
+    /// (the picture's height is what is limited), so the panel keeps a poster's width for it.
+    private var frameWantsRoom: Bool { frameOnTop && (poster.map { $0.size.width > $0.size.height } ?? false) }
 
     /// The panel's heading: the film or show as it was found online. With nothing found, the
     /// name the person gave the video in the list, else the one its file gives.
@@ -530,6 +537,7 @@ struct DetailsView: View {
     private func load(_ item: MediaItem, refresh: Bool = false) async {
         if !refresh {
             details = nil; poster = nil; posterIsCapture = false; still = nil; stillLoadFailed = false; info = nil; infoError = nil; fileChoices = []
+            parsed = nil   // or the last video's name headed this one until its own was read
             captionsWantedUntil = .distantPast   // another video: its panel starts at rest
         }
         let title = await MetadataLookup.shared.title(for: item.url)
@@ -556,10 +564,13 @@ struct DetailsView: View {
         }
         guard isShowing(item) else { return }
         looking = false
-        if poster == nil, let data = await Thumbnailer.shared.poster(for: item.url, duration: info?.duration ?? 0) {
+        // The file read first, so the frame is taken where the list's is, about 10% in. Twice
+        // the list's size: the panel shows it up to about 390 points wide.
+        await probe
+        if poster == nil, let data = await Thumbnailer.shared.poster(for: item.url, duration: info?.duration ?? 0, width: 800) {
             if isShowing(item), poster == nil { poster = NSImage(data: data); posterIsCapture = poster != nil }
         }
-        await probe
+        if isShowing(item) { showsFrame = frameWantsRoom }
     }
 
     private func loadInfo(_ item: MediaItem) async {
@@ -576,6 +587,17 @@ struct DetailsView: View {
         }
     }
 
+    /// The video's subtitles listed again, after a file was attached or a folder allowed.
+    private func relistSubtitles(_ item: MediaItem) {
+        guard let info else { return }
+        let shown = current(item)
+        relisting?.cancel()
+        relisting = Task { @MainActor in
+            let choices = await Self.subtitleChoices(for: shown, info: info)
+            if isShowing(shown), self.info == info { fileChoices = choices }
+        }
+    }
+
     /// The captions in the file and beside it, listed away from the main thread: the video's
     /// folder is read for subtitle files, and on the main thread a disk that had stopped
     /// answering (a NAS asleep) froze the window each time another video was picked (2026-12-04).
@@ -585,16 +607,23 @@ struct DetailsView: View {
 
     private func loadImages(_ details: MovieDetails, item: MediaItem) async {
         if let url = details.posterURL, let data = await MetadataLookup.shared.artwork(url), let image = NSImage(data: data) {
-            if isShowing(item) { poster = image; posterIsCapture = false }
+            if isShowing(item) { poster = image; posterIsCapture = false; showsFrame = false }
         }
         if let url = details.episodeImageURL {
             if let data = await MetadataLookup.shared.artwork(url), let image = NSImage(data: data) {
-                if isShowing(item) { still = image }
+                if isShowing(item) { still = image; showsFrame = false }
             } else if isShowing(item) {
                 stillLoadFailed = true   // the poster takes the top again
             }
         }
     }
+}
+
+/// Whether the details panel shows a frame from a plain video, which wants a wider panel than
+/// a film's or show's poster (the user's request, 2026-12-05). Read by `ContentView`.
+struct DetailsShowsFrame: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }
 
 /// "More details…", blue and underlined like a web link (the user's requests, 2026-11-29): for
@@ -712,10 +741,12 @@ struct FileInfoSection: View {
                 ForEach(planNotes(info), id: \.self) { note in
                     Text(note).font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
+            } else if facts?.exists == false {
+                // Before the probe's own words: for a file that is gone ffprobe fails at once,
+                // and its raw message stood here instead of this line.
+                Text("The file couldn't be found. It may have been moved or deleted.").font(.callout).foregroundStyle(.secondary)
             } else if let error {
                 Text(error).font(.callout).foregroundStyle(.secondary)
-            } else if facts?.exists == false {
-                Text("The file couldn't be found. It may have been moved or deleted.").font(.callout).foregroundStyle(.secondary)
             } else {
                 ProgressView().controlSize(.small)
             }
@@ -794,6 +825,17 @@ struct SubtitleSection: View {
     }
     private var shown: SubtitleChoice? { userPicked ? pick : active }
 
+    /// Each button at its full width: offered the space left over, the first one was cut to
+    /// "Find Subtitles Onli…" though the row had room (the user's report, 2026-11-21).
+    @ViewBuilder private var waysToGetCaptions: some View {
+        Button("Find Subtitles Online…") { findOnline() }
+            .buttonStyle(.borderedProminent)
+            .fixedSize()
+            .help("Searches OpenSubtitles for this video; pick a result and it downloads and comes on")
+        Button("Add Subtitle File…") { player.chooseSubtitleFile(for: current) }
+            .fixedSize()
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             let checking = probing && !isPlaying
@@ -851,17 +893,15 @@ struct SubtitleSection: View {
             if !checking { onlineFinding }
             // Ways to get captions, only when the video has none (the track menu offers them otherwise).
             if !checking, choices.isEmpty {
-                // Each button at its full width: offered the space left over, the first one was
-                // cut to "Find Subtitles Onli…" though the row had room (the user's report,
-                // 2026-11-21).
-                HStack(spacing: 8) {
-                    Button("Find Subtitles Online…") { findOnline() }
-                        .buttonStyle(.borderedProminent)
-                        .fixedSize()
-                        .help("Searches OpenSubtitles for this video; pick a result and it downloads and comes on")
-                    Button("Add Subtitle File…") { player.chooseSubtitleFile(for: current) }
-                        .fixedSize()
-                    Spacer(minLength: 0)
+                // Side by side when they fit, else one under the other: together they are wider
+                // than the narrow panel, and side by side they pushed it past the window's edge
+                // (2026-12-05).
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        waysToGetCaptions
+                        Spacer(minLength: 0)
+                    }
+                    VStack(alignment: .leading, spacing: 6) { waysToGetCaptions }
                 }
                 .controlSize(.small)
             }
@@ -881,6 +921,10 @@ struct SubtitleSection: View {
             await online.look(for: current, language: language, player: player)
         }
         .onChange(of: item.url) { _ in userPicked = false }
+        // A choice made while the video wasn't playing was for starting it from here. Started
+        // some other way (a double-click), it plays with its own captions, and the menu said
+        // "Off" beside a button reading "Turn Off".
+        .onChange(of: isPlaying) { _ in userPicked = false }
         .onChange(of: choices) { now in
             // A track that is no longer there (the video changed) can't stay picked.
             if userPicked, let pick, !now.contains(pick) { userPicked = false }
@@ -970,9 +1014,14 @@ struct SubtitleSection: View {
         if isPlaying {
             player.selectSubtitle(player.subtitle == nil ? trackToTurnOn : nil)
         } else {
-            let queue = library.playlists.first { $0.items.contains { $0.url == item.url } }?.items ?? [current]
+            // The row of the playlist on screen when it has the file, else the first playlist's:
+            // a file in two playlists has a row in each, and playing the other one's went on
+            // through that playlist and left the row on screen without its speaker.
+            let has: (Playlist) -> Bool = { $0.items.contains { $0.url == item.url } }
+            let home = library.selectedPlaylist.flatMap { has($0) ? $0 : nil } ?? library.playlists.first(where: has)
+            let row = home?.items.first { $0.url == item.url } ?? current
             let start: PlaybackController.SubtitleStart = userPicked ? (pick.map { .use($0) } ?? .off) : .automatic
-            player.play(current, queue: queue, subtitle: start)
+            player.play(row, queue: home?.items ?? [row], subtitle: start)
         }
         userPicked = false
     }

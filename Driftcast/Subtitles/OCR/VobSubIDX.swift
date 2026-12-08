@@ -20,7 +20,10 @@ struct VobSubIDX {
 
     init(_ url: URL) throws {
         do {
-            let idxData = try String(contentsOf: url, encoding: .utf8)
+            // Only its ASCII lines matter. An index from an old Windows ripper can hold a comment
+            // in another encoding ("# Français" in Windows-1252), which isn't UTF-8 and made the
+            // whole file unreadable (until 1.1.7).
+            let idxData = String(decoding: try Data(contentsOf: url), as: UTF8.self)
             try parseIdxFile(idxData: idxData)
         } catch {
             throw macSubtitleOCRError.fileReadError("Failed to parse IDX file: \(error)")

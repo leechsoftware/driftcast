@@ -77,6 +77,28 @@ func streamingTests() {
     let late = SegmentGrid.keyframes([0.8, 2.8, 4.8], duration: 10)
     check(late.starts == [0, 2.8, 4.8], "a film whose first keyframe comes late starts its first segment at 0, not with a segment no file holds (\(late.starts))")
 
+    // 1.1.7: no sliver of a last segment, and where a run's first file falls.
+    let sliver = SegmentGrid.fixed(duration: 12.06), overhang = SegmentGrid.fixed(duration: 12.6)
+    check(sliver.count == 3 && overhang.count == 4 && SegmentGrid.fixed(duration: 12).count == 3 && SegmentGrid.fixed(duration: 0.05).count == 1
+          && abs(sliver.duration(of: 2) - 4.06) < 0.001 && abs(overhang.duration(of: 3) - 0.6) < 0.001,
+          "a fixed grid has no last segment of under a tenth of a second (\(sliver.count) for 12.06 s, \(overhang.count) for 12.6 s)")
+    func track(_ offset: Double, video: Bool, edited: Bool = true) -> MP4Boxes.Track {
+        MP4Boxes.Track(id: video ? 1 : 2, timescale: 1000, presentationOffset: offset, isVideo: video, hasEditList: edited)
+    }
+    let lateKeys = SegmentGrid.keyframes([1.5, 2.1, 6, 10], duration: 14)
+    check(Array(lateKeys.starts.prefix(2)) == [0, 2.1] && lateKeys.nearestIndex(to: 1.5) == 1
+          && TranscodeJob.landing(of: [track(1.5, video: true), track(1.48, video: false)], startSegment: 0, in: lateKeys) == 0
+          && TranscodeJob.landing(of: [track(6, video: true), track(5.98, video: false)], startSegment: 2, in: lateKeys) == 2,
+          "a run from the film's start holds its first segment, however late and close together the first keyframes are")
+    check(TranscodeJob.landing(of: [track(0, video: true, edited: false), track(12, video: false)], startSegment: 3, in: overhang) == 3
+          && TranscodeJob.landing(of: [track(8, video: true), track(7.98, video: false)], startSegment: 2, in: overhang) == 2
+          && TranscodeJob.landing(of: [track(0, video: true, edited: false), track(0, video: false, edited: false)], startSegment: 2, in: overhang) == 0
+          && TranscodeJob.landing(of: [track(8, video: false)], startSegment: 2, in: overhang) == 2,
+          "a run started after the picture's end is placed by its sound, not at the film's start")
+    check(KeyframeIndex.reached(29, end: 30) && !KeyframeIndex.reached(12, end: 30) && KeyframeIndex.reached(7150, end: 7200)
+          && !KeyframeIndex.reached(7000, end: 7200) && KeyframeIndex.reached(3, end: nil) && KeyframeIndex.reached(3, end: 0),
+          "a keyframe read counts as whole within a minute of a film's end, ten seconds of a clip's")
+
     // A recording that starts part-way through a group of pictures: the first keyframe is 0.8 s in.
     let gop2 = make("gop2.mkv", ["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
                                  "-t", "30", "-c:v", "libx264", "-preset", "ultrafast", "-g", "50", "-keyint_min", "50", "-sc_threshold", "0", "-bf", "0",
@@ -93,6 +115,59 @@ func streamingTests() {
     check((try? midStart.get()) != nil && Date().timeIntervalSince(midStarted) < 20 && midAt.map { abs($0 - midGrid.start(of: 1)) < 0.1 } == true,
           "a file that starts mid-GOP plays from the start, segment 1 at its place (\(midAt.map { String(format: "%.2f", $0) } ?? "nil") for \(midGrid.starts.prefix(3))) \((try? midStart.get()) == nil ? "\(midStart)" : "")")
     midSession.stop()
+
+    // First keyframe 1.5 s in and the second 0.6 s after it: the nearest segment start to the
+    // first is the second segment's, and the film couldn't be played from its start (until 1.1.7).
+    let oddKeys = make("odd-keys.mkv", ["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                                    "-t", "16", "-c:v", "libx264", "-preset", "ultrafast", "-g", "250", "-keyint_min", "250", "-sc_threshold", "0", "-bf", "0",
+                                    "-force_key_frames", "0,2,2.6,6,10,14", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k"])
+    let lateKey = make("late-key.mkv", ["-i", oddKeys.path, "-ss", "0.5", "-c", "copy", "-copyinkf"])
+    let lateInfo = probe(lateKey)
+    let lateGrid = keyGrid(lateKey, lateInfo)
+    let latePlan = StreamPlanner.plan(info: lateInfo, file: lateKey, profile: .apple(), settings: settings, audioIndex: nil, subtitle: nil, options: PlaybackOptions())
+    let lateSession = StreamSession(plan: latePlan, source: lateKey, duration: lateInfo.duration, grid: lateGrid, cues: nil)
+    let lateBegan = Date()
+    let lateStart = await_ { try await lateSession.start(at: 0) }
+    let lateFirst = try? await_({ try await lateSession.segment(0) }).get()
+    let lateSecond = try? await_({ try await lateSession.segment(1) }).get()
+    let lateAt = lateSecond.flatMap { s in lateSession.initSegment().flatMap { videoStart(s, $0) } }
+    check(lateGrid.count >= 3 && lateGrid.start(of: 0) == 0 && lateGrid.nearestIndex(to: 1.5) == 1 && latePlan.isCopyingVideo
+          && (try? lateStart.get()) != nil && (lateFirst?.count ?? 0) > 1000 && Date().timeIntervalSince(lateBegan) < 20
+          && lateAt.map { abs($0 - lateGrid.start(of: 1)) < 0.1 } == true,
+          "a film whose first two keyframes are late and close together plays from its start (grid \(lateGrid.starts.prefix(3)), first segment \(lateFirst?.count ?? 0) bytes, the second at \(lateAt.map { String(format: "%.2f", $0) } ?? "nil")) \((try? lateStart.get()) == nil ? "\(lateStart)" : "")")
+    lateSession.stop()
+
+    // Sound that runs 0.6 s past the picture, converted: the last segment is sound alone, and
+    // no run that starts there has a picture to say where it starts (until 1.1.7 the video
+    // ended in an error instead of ending).
+    let longSound = make("long-sound.mkv", ["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=12", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=12.6",
+                                            "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k"])
+    let soundInfo = probe(longSound)
+    let soundGrid = SegmentGrid.fixed(duration: soundInfo.duration)
+    let soundPlan = StreamPlanner.plan(info: soundInfo, file: longSound, profile: .apple(), settings: forced, audioIndex: nil, subtitle: nil, options: PlaybackOptions())
+    let soundSession = StreamSession(plan: soundPlan, source: longSound, duration: soundInfo.duration, grid: soundGrid, cues: nil)
+    let soundStart = await_ { try await soundSession.start(at: 0) }
+    let soundLast = await_ { try await soundSession.segment(soundGrid.count - 1) }
+    check(soundGrid.count == 4 && soundPlan.isTranscodingVideo && (try? soundStart.get()) != nil && ((try? soundLast.get())?.count ?? 0) > 100,
+          "sound that outlasts the picture: the last segment of a conversion is served (\(soundInfo.duration) s, \(soundGrid.count) segments, \((try? soundLast.get())?.count ?? 0) bytes) \((try? soundLast.get()) == nil ? "\(soundLast)" : "")")
+    soundSession.stop()
+
+    // A file cut short: its keyframes are read as far as they go, and that list isn't kept, or
+    // every later showing ended where the read had stopped.
+    do {
+        let cut = work.appendingPathComponent("cut-short.mkv")
+        let all = try! Data(contentsOf: gop2)
+        try! all.prefix(all.count * 2 / 5).write(to: cut)
+        let cutInfo = probe(cut)
+        let cutKeys = (try? await_ { try await KeyframeIndex.shared.keyframes(for: cut, streamIndex: cutInfo.video!.index, end: cutInfo.startTime + cutInfo.duration) }.get()) ?? []
+        let cutKept = fm.fileExists(atPath: KeyframeIndex.cacheFile(for: cut, streamIndex: cutInfo.video!.index).path)
+        let gopInfo2 = probe(gop2)
+        let wholeKeys = (try? await_ { try await KeyframeIndex.shared.keyframes(for: gop2, streamIndex: gopInfo2.video!.index, end: gopInfo2.startTime + gopInfo2.duration) }.get()) ?? []
+        let wholeKept = fm.fileExists(atPath: KeyframeIndex.cacheFile(for: gop2, streamIndex: gopInfo2.video!.index).path)
+        check(cutInfo.duration > 25 && !cutKeys.isEmpty && (cutKeys.last ?? 99) < 18 && !cutKept && wholeKeys.count == 15 && wholeKept,
+              "keyframes of a file cut short aren't kept; a whole file's are (\(cutKeys.count) to \(cutKeys.last ?? -1) s of \(cutInfo.duration) s; whole: \(wholeKeys.count))")
+        try? fm.removeItem(at: KeyframeIndex.cacheFile(for: gop2, streamIndex: gopInfo2.video!.index))
+    }
 
     // Audio delayed by 0.6 s, both streams copied, one-second groups of pictures.
     let gop1 = make("gop1.mkv", ["-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",

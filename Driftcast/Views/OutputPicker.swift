@@ -450,6 +450,7 @@ private struct CastingControls: View {
             }
             .buttonStyle(.borderless)
             .help(player.isPlaying ? "Pause" : "Play")
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
             Button { player.next() } label: {
                 Image(systemName: "forward.end.fill").frame(width: 18)
             }
@@ -535,8 +536,11 @@ struct CaptionsFooter: View {
                     subtitleMenu
                 }
                 if missing, let item = player.nowPlaying {
+                    // Each video its own: an open bubble or a failed download's error stayed
+                    // up for the next episode.
                     FoundSubtitlesBadge(item: item, language: language, inPlayer: true,
                                         seeAll: { player.showSubtitleSearch = true })
+                        .id(item.url)
                 }
             }
             Spacer(minLength: 12)

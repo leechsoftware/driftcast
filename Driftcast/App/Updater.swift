@@ -325,7 +325,9 @@ final class Updater: ObservableObject {
                 UpdateInstaller.remember(.init(version: UpdateInstaller.version(of: prepared.replacement) ?? release.version,
                                                app: app.path, page: release.page, download: release.download,
                                                diskImage: release.diskImage))
-                NSApp.terminate(nil)
+                // From the run loop, not from inside this task (see the main window's close in
+                // `DriftcastApp`): the quit's own main-actor work can then run.
+                RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
             } catch is CancellationError {
                 guard let self, self.installRun == run else { return }
                 self.install = .idle

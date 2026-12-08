@@ -101,7 +101,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if id.hasPrefix("video") {
                 MainActor.assumeIsolated { Self.player?.videoWindowClosed() }
             } else if id.hasPrefix("main") {
-                DispatchQueue.main.async { NSApp.terminate(nil) }
+                // From the run loop itself, not as a block on the main queue: quitting waits
+                // on main-actor work (a Chromecast being told to stop, `finishLeaving`), which
+                // can't run while a block of that queue is still running, so from here the
+                // wait always ran out and the TV was left on the player.
+                RunLoop.main.perform(inModes: [.common]) { MainActor.assumeIsolated { NSApp.terminate(nil) } }
             }
         }
         // macOS may bring the Video window back from the last run; it is only wanted once a
@@ -122,6 +126,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         MainActor.assumeIsolated {
             Self.player?.shutdown()   // records where the current video was stopped
             Self.library?.saveNow()
+            // Both write on queues of their own: a video started just before quitting, or an
+            // error from the save above, was lost when the app went before the write.
+            WatchedList.flush()
+            ErrorLog.flush()
             // A Chromecast still being connected to, or reconnected to, is told to stop now,
             // within two seconds, rather than left on its player screen (2026-12-04). Quitting
             // with nothing of the kind under way doesn't wait at all.

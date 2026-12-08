@@ -38,18 +38,25 @@ fetch "$ARM64" ffprobe "$ARM64_FFPROBE" "$WORK/arm64"
 fetch "$INTEL" ffmpeg  "$INTEL_FFMPEG"  "$WORK/intel"
 fetch "$INTEL" ffprobe "$INTEL_FFPROBE" "$WORK/intel"
 
-rm -rf "$OUT"
-mkdir -p "$OUT"
+# Put together beside the downloads and moved into place whole at the end: made in place, a
+# license that failed to download would leave the folder with the programs and not all their
+# licenses, which the build and the release would take for a complete one.
+NEW="$WORK/out"
+mkdir -p "$NEW"
 for tool in ffmpeg ffprobe; do
-    lipo -create "$WORK/arm64/$tool" "$WORK/intel/$tool" -output "$OUT/$tool"
-    chmod 755 "$OUT/$tool"
-    xattr -c "$OUT/$tool"
-    codesign --force --sign - "$OUT/$tool"
+    lipo -create "$WORK/arm64/$tool" "$WORK/intel/$tool" -output "$NEW/$tool"
+    chmod 755 "$NEW/$tool"
+    xattr -c "$NEW/$tool"
+    codesign --force --sign - "$NEW/$tool"
 done
 
 for licence in LICENSE.md COPYING.GPLv2 COPYING.GPLv3 COPYING.LGPLv2.1 COPYING.LGPLv3; do
-    curl -fsSL -o "$OUT/$licence" "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n$VERSION/$licence"
+    curl -fsSL -o "$NEW/$licence" "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n$VERSION/$licence"
 done
+
+rm -rf "$OUT"
+mkdir -p "$(dirname "$OUT")"
+mv "$NEW" "$OUT"
 
 "$OUT/ffmpeg" -hide_banner -version | head -1
 lipo -archs "$OUT/ffmpeg"

@@ -96,6 +96,9 @@ CI) has no file, and its online subtitle search says it isn't set up (such a bui
 key with `defaults write com.leechsoftware.driftcast openSubtitlesAPIKey <key>`; the app itself has
 no place to enter one). Don't pass the key in the environment
 (`DRIFTCAST_OPENSUBTITLES_KEY`) for a release: xcodebuild prints build scripts' environment in its log.
+Since 1.1.7 `Scripts/make-release.sh` stops when the notarized app has no key file (a locked
+keychain would otherwise ship a release whose search doesn't work); a fork with no key of its own
+runs it with `DRIFTCAST_NO_SUBTITLE_KEY=1`.
 
 ## 3. Signing and notarisation
 

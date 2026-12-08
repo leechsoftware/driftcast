@@ -43,8 +43,13 @@ struct SegmentGrid: Sendable {
         max(1, Int(((0..<count).map { duration(of: $0) }.max() ?? Self.fixedLength).rounded(.up)))
     }
 
+    /// A last segment of under a tenth of a second is left out, its time going to the one
+    /// before. A file's length is its longest track's, and ffmpeg starts a file only where the
+    /// picture has a frame: 12.00 s of picture under 12.06 s of sound gave a fourth segment
+    /// (12.00 to 12.06) that no run ever wrote, and the video ended in an error instead of
+    /// ending (until 1.1.7). A longer overhang is served from its sound (`TranscodeJob.landing`).
     static func fixed(duration: Double) -> SegmentGrid {
-        let n = max(1, Int((duration / fixedLength).rounded(.up)))
+        let n = max(1, Int(((duration - 0.1) / fixedLength).rounded(.up)))
         return SegmentGrid(starts: (0..<n).map { Double($0) * fixedLength }, duration: duration)
     }
 
@@ -75,7 +80,7 @@ actor KeyframeIndex {
     /// A scan, how many loads are waiting for it, and how many have given up on it.
     private struct Scan {
         let serial: Int
-        let task: Task<[Double], Error>
+        let task: Task<(times: [Double], whole: Bool), Error>
         var waiters = 0
         var departures = 0
     }
@@ -105,11 +110,23 @@ actor KeyframeIndex {
 
     /// Not isolated: reading the file's date can block on a slow disk, and that must not hold
     /// up the keyframes of other files.
-    nonisolated func keyframes(for url: URL, streamIndex: Int) async throws -> [Double] {
-        try await keyframes(url, streamIndex: streamIndex, file: Self.cacheFile(for: url, streamIndex: streamIndex))
+    ///
+    /// `end` is where the file ends on its own clock (its start time plus its length), when
+    /// known: a read that stops well short of it isn't kept on disk (`reached(_:end:)`).
+    nonisolated func keyframes(for url: URL, streamIndex: Int, end: Double? = nil) async throws -> [Double] {
+        try await keyframes(url, streamIndex: streamIndex, file: Self.cacheFile(for: url, streamIndex: streamIndex), end: end)
     }
 
-    private func keyframes(_ url: URL, streamIndex: Int, file: URL) async throws -> [Double] {
+    /// Whether a read whose last packet was at `last` got to the end of a file that ends at
+    /// `end`: within a twentieth of its length, and no less than ten seconds or more than a
+    /// minute. A picture track can stop a little before the sound or the last subtitle does,
+    /// and a file taken for cut short is only read again at the next launch.
+    nonisolated static func reached(_ last: Double, end: Double?) -> Bool {
+        guard let end, end > 0 else { return true }
+        return last >= end - max(10, min(60, end * 0.05))
+    }
+
+    private func keyframes(_ url: URL, streamIndex: Int, file: URL, end: Double?) async throws -> [Double] {
         let key = file.lastPathComponent
         if let m = memory[key] { return m }
         if scans[key] == nil {
@@ -119,7 +136,7 @@ actor KeyframeIndex {
             }
             guard let exe = FFmpeg.ffprobe else { throw FFmpegError.notFound }
             serial += 1
-            scans[key] = Scan(serial: serial, task: Task { try await Self.scan(exe, url, streamIndex: streamIndex, saveTo: file) })
+            scans[key] = Scan(serial: serial, task: Task { try await Self.scan(exe, url, streamIndex: streamIndex, saveTo: file, end: end) })
         }
         scans[key]?.waiters += 1
         guard let scan = scans[key] else { throw CancellationError() }
@@ -130,9 +147,10 @@ actor KeyframeIndex {
             } onCancel: {
                 Task { await self.leave(key, serial: scan.serial) }
             }
-            memory[key] = times
+            // A read that stopped short is used for this showing and made again for the next.
+            if times.whole { memory[key] = times.times }
             if scans[key]?.serial == scan.serial { scans[key] = nil }
-            return times
+            return times.times
         } catch {
             // Failed or ended: the next load reads the file afresh.
             if scans[key]?.serial == scan.serial { scans[key] = nil }
@@ -155,17 +173,24 @@ actor KeyframeIndex {
         now.task.cancel()
     }
 
-    private static func scan(_ exe: URL, _ url: URL, streamIndex: Int, saveTo file: URL) async throws -> [Double] {
+    private static func scan(_ exe: URL, _ url: URL, streamIndex: Int, saveTo file: URL, end: Double?) async throws -> (times: [Double], whole: Bool) {
         let data = try await FFmpeg.run(exe, ["-v", "error", "-select_streams", "\(streamIndex)", "-show_entries",
                                              "packet=pts_time,dts_time,flags", "-of", "csv=p=0", url.path])
         var times: [Double] = []
+        var last = 0.0
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
             let f = line.split(separator: ",", omittingEmptySubsequences: false)
-            guard f.count >= 3, f[2].contains("K") else { continue }
-            if let t = Double(f[0]) ?? Double(f[1]) { times.append(t) }
+            guard f.count >= 3, let t = Double(f[0]) ?? Double(f[1]) else { continue }
+            last = max(last, t)
+            if f[2].contains("K") { times.append(t) }
         }
         times.sort()
-        if let out = try? JSONEncoder().encode(times) { try? out.write(to: file) }
-        return times
+        // Kept only when the read got to the file's end. One that stops part-way (the file's
+        // disk dropped out, a file cut short) still ends well with what it had, and that
+        // list, kept for good under the file's name and date, ended every later showing of
+        // the film where the read had stopped (until 1.1.7).
+        let whole = reached(last, end: end)
+        if whole, let out = try? JSONEncoder().encode(times) { try? out.write(to: file, options: .atomic) }
+        return (times, whole)
     }
 }

@@ -187,7 +187,11 @@ struct PGS {
             guard index + 8 <= end else { break }
             func u16(_ at: Int) -> Int { Int(buffer[at]) << 8 | Int(buffer[at + 1]) }
             var placement = Placement(objectID: u16(index), x: u16(index + 4), y: u16(index + 6))
-            let cropped = buffer[index + 3] & 0x40 != 0
+            // 0x80 says the object is cropped and eight more bytes follow; 0x40 says the line is
+            // forced. Until 1.1.7 the forced bit was taken for the cropped one, so a forced line
+            // (it has no crop bytes) didn't fit its segment and was dropped: a track of forced
+            // lines only came out empty.
+            let cropped = buffer[index + 3] & 0x80 != 0
             index += 8
             if cropped {
                 guard index + 8 <= end else { break }

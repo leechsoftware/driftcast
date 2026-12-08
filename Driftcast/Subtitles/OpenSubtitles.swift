@@ -236,7 +236,7 @@ struct OpenSubtitlesClient {
         let data = json["data"] as? [[String: Any]] ?? []
         return data.compactMap { entry in
             guard let attrs = entry["attributes"] as? [String: Any],
-                  let file = (attrs["files"] as? [[String: Any]])?.first,
+                  let files = attrs["files"] as? [[String: Any]], let file = files.first,
                   let fileID = file["file_id"] as? Int else { return nil }
             let feature = attrs["feature_details"] as? [String: Any] ?? [:]
             var title = feature["title"] as? String ?? feature["movie_name"] as? String ?? ""
@@ -252,7 +252,9 @@ struct OpenSubtitlesClient {
             result.foreignPartsOnly = attrs["foreign_parts_only"] as? Bool ?? false
             if let videoName {
                 let names = [result.release, result.fileName].filter { !$0.isEmpty }
-                result.releaseMatch = names.contains { ReleaseMatch.isSameRelease($0, as: videoName) }
+                // A subtitle in several files is for a film split over as many discs, and its
+                // first file is the one downloaded: never "the same release" as one video file.
+                result.releaseMatch = files.count == 1 && names.contains { ReleaseMatch.isSameRelease($0, as: videoName) }
                 let near = names.map { ReleaseMatch.closeness($0, to: videoName) }
                 result.closeness = near.contains(1) ? 1 : near.contains(-1) ? -1 : 0
                 result.sharedTags = names.map { ReleaseMatch.sharedTags($0, with: videoName) }.max() ?? 0
@@ -372,18 +374,54 @@ struct OpenSubtitlesClient {
         if let size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int, size > 0 {
             return file
         }
-        let body = try JSONSerialization.data(withJSONObject: ["file_id": result.fileID, "sub_format": "srt"])
-        let json = try await perform(makeRequest(base.appendingPathComponent("download"), method: "POST", body: body))
-        guard let link = (json["link"] as? String).flatMap(URL.init(string:)) else { throw Failure.badResponse }
+        var data: Data?
+        // A link already asked for (and counted) whose file didn't arrive, the network having
+        // dropped: fetched again before another is asked for. Until 1.1.7 each new try asked
+        // again, and a few failures used up the day's downloads on one subtitle. A link the
+        // server no longer honors is given up, and a new one asked for.
+        if let kept = Self.askedLink(for: result.fileID) {
+            do { data = try await Self.fetch(kept) } catch is Failure { Self.keepLink(nil, for: result.fileID) }
+        }
+        if data == nil {
+            let body = try JSONSerialization.data(withJSONObject: ["file_id": result.fileID, "sub_format": "srt"])
+            let json = try await perform(makeRequest(base.appendingPathComponent("download"), method: "POST", body: body))
+            guard let link = (json["link"] as? String).flatMap(URL.init(string:)) else { throw Failure.badResponse }
+            Self.keepLink(link, for: result.fileID)
+            data = try await Self.fetch(link)
+        }
+        guard let data else { throw Failure.badResponse }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try data.write(to: file, options: .atomic)
+        Self.keepLink(nil, for: result.fileID)
+        return file
+    }
+
+    /// The subtitle file behind a download link. Throws `Failure.http` when the server answers
+    /// with an error or nothing, and the connection's own error when it can't be reached.
+    private static func fetch(_ link: URL) async throws -> Data {
         let (data, response) = try await URLSession.shared.data(from: link)
         // An error page or an empty answer saved as the subtitle would stay attached to the video for good.
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(code), !data.isEmpty else {
             throw Failure.http(code, "the subtitle file couldn't be downloaded")
         }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try data.write(to: file, options: .atomic)
-        return file
+        return data
+    }
+
+    private static let linkLock = NSLock()
+    nonisolated(unsafe) private static var askedLinks: [Int: URL] = [:]
+
+    /// The download link OpenSubtitles gave for a file in this run, while the file isn't saved yet.
+    static func askedLink(for fileID: Int) -> URL? {
+        linkLock.lock()
+        defer { linkLock.unlock() }
+        return askedLinks[fileID]
+    }
+
+    static func keepLink(_ link: URL?, for fileID: Int) {
+        linkLock.lock()
+        defer { linkLock.unlock() }
+        askedLinks[fileID] = link
     }
 
     /// OpenSubtitles hash: file size plus the 64-bit little-endian word sums of the first and
@@ -402,5 +440,27 @@ struct OpenSubtitlesClient {
         }
         guard sum(at: 0), sum(at: size - 65536) else { return nil }
         return String(format: "%016llx", hash)
+    }
+}
+
+
+extension OpenSubtitlesClient.Result {
+    /// What was added to a result over time is read when it is there. A kept lookup
+    /// (`online-subtitles.json`) written before one of these existed would otherwise be
+    /// unreadable, and with it the whole file it is in.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        fileID = try c.decode(Int.self, forKey: .fileID)
+        release = try c.decodeIfPresent(String.self, forKey: .release) ?? ""
+        fileName = try c.decodeIfPresent(String.self, forKey: .fileName) ?? ""
+        language = try c.decodeIfPresent(String.self, forKey: .language) ?? ""
+        downloads = try c.decodeIfPresent(Int.self, forKey: .downloads) ?? 0
+        hearingImpaired = try c.decodeIfPresent(Bool.self, forKey: .hearingImpaired) ?? false
+        hashMatch = try c.decodeIfPresent(Bool.self, forKey: .hashMatch) ?? false
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        releaseMatch = try c.decodeIfPresent(Bool.self, forKey: .releaseMatch) ?? false
+        closeness = try c.decodeIfPresent(Int.self, forKey: .closeness) ?? 0
+        sharedTags = try c.decodeIfPresent(Int.self, forKey: .sharedTags) ?? 0
+        foreignPartsOnly = try c.decodeIfPresent(Bool.self, forKey: .foreignPartsOnly) ?? false
     }
 }

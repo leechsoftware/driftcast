@@ -419,6 +419,25 @@ s1c.intro = StreamSession.Intro(card: card!, size: CGSize(width: 1920, height: 1
 let midSubs = s1c.subtitlePlaylist()
 check(midSubs.contains("subs-2.vtt\n#EXT-X-DISCONTINUITY\n#EXTINF:\(String(format: "%.3f", TitleCard.seconds)),\nsubs-card.vtt\n#EXT-X-DISCONTINUITY\n#EXTINF:") && midSubs.contains("subs-3.vtt") && s1c.subtitleSegment(3).contains("WEBVTT"),
       "a mid-file card splits the subtitle segments at the same point: \(midSubs.split(separator: "\n").filter { $0.hasPrefix("subs") || $0.hasPrefix("#EXT-X-D") }.joined(separator: " "))")
+// A card that leads a film whose first keyframe is a moment in (0.2 s): the subtitles have the
+// card first too, with the one discontinuity the video has, not a short piece and a second
+// discontinuity before it (1.1.7).
+do {
+    let early = SegmentGrid.keyframes([0.2, 4.2, 8.2], duration: info.duration)
+    let s = StreamSession(plan: applePlan, source: mkv, duration: info.duration, grid: early, cues: subCues)
+    s.intro = StreamSession.Intro(card: card!, size: CGSize(width: 1920, height: 1080), atSegment: 0, hardware: true, format: TitleCard.Format(plan: applePlan))
+    func breaks(_ text: String?) -> Int { (text ?? "").components(separatedBy: "#EXT-X-DISCONTINUITY\n").count - 1 }
+    let lines = s.subtitlePlaylist().split(separator: "\n").filter { $0.hasPrefix("subs") || $0.hasPrefix("#EXT-X-D") }
+    check(early.start(of: 0) == 0.2 && breaks(s.mediaPlaylist()) == 1 && breaks(s.subtitlePlaylist()) == 1 && lines.first == "subs-card.vtt",
+          "a leading card with the first keyframe a moment in: subtitles and video break in the same place (\(lines.prefix(4).joined(separator: " ")))")
+    // A subtitle file named with a double quote doesn't end its name early in the playlist.
+    let quoted = FileManager.default.temporaryDirectory.appendingPathComponent("Say \"Hi\" zz.srt")
+    let quotedPlan = StreamPlanner.plan(info: info, file: mkv, profile: .apple(), settings: settings, audioIndex: 2, subtitle: .external(quoted), options: PlaybackOptions())
+    let media = StreamSession(plan: quotedPlan, source: mkv, duration: info.duration, grid: early, cues: subCues).masterPlaylist()
+        .split(separator: "\n").first { $0.hasPrefix("#EXT-X-MEDIA") }.map(String.init) ?? ""
+    check(quotedPlan.textSubtitle != nil && media.contains("NAME=\"Say 'Hi' zz") && media.components(separatedBy: "\"").count == 9,
+          "a double quote in a subtitle's name doesn't break the playlist: \(media)")
+}
 let (_, seg1, _) = fetch(master.deletingLastPathComponent().appendingPathComponent("subs-1.vtt"))
 print(String(decoding: seg1, as: UTF8.self).split(separator: "\n").map { "  | " + $0 }.joined(separator: "\n"))
 // The Chromecast master playlist names the codecs it carries (HEVC Main 10 copied, DTS -> E-AC-3).
@@ -507,6 +526,54 @@ s2.stop()
 // Thumbnail
 let thumb = try! await_ { await Thumbnailer.shared.frame(mkv, at: 10, width: 240) }.get()
 check((thumb?.count ?? 0) > 1000, "thumbnail frame from MKV (\(thumb?.count ?? 0) bytes)")
+check(thumb.map { !Thumbnailer.isBlank($0) } == true, "a frame with a picture in it isn't taken for a black one")
+// Never a black poster (2026-12-05). The user's screen recordings start on a black frame and
+// have a keyframe only every 8 seconds, so the quick grab 10% in landed on the black one, in
+// the list and the details panel. Here: black for the first 2 seconds of 10, one keyframe.
+do {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("harness-black-\(UUID().uuidString)", isDirectory: true)
+    try! FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let late = dir.appendingPathComponent("black-start.mp4"), dark = dir.appendingPathComponent("all-black.mp4")
+    let make = { (out: URL, filter: String) in
+        _ = await_ { try await FFmpeg.run(FFmpeg.ffmpeg!, ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", filter,
+                                                          "-c:v", "mpeg4", "-g", "1000", "-sc_threshold", "1000000000",
+                                                          "-q:v", "4", "-y", out.path]) }
+    }
+    // No keyframe where the picture fades in (the encoder would put one there by itself).
+    make(late, "testsrc2=size=320x180:rate=10:duration=10,fade=t=in:st=2:d=0.1")
+    make(dark, "color=c=black:size=320x180:rate=10:duration=10")
+    let tenth = await_ { await Thumbnailer.shared.frame(late, at: 1, width: 160, exact: true) }
+    if case .success(let d?) = tenth {
+        check(Thumbnailer.isBlank(d), "the frame 10% into the black-start clip is black, so its poster must come from further in")
+    } else {
+        check(false, "exact grab from the black-start clip")
+    }
+    let poster = await_ { await Thumbnailer.shared.poster(for: late, duration: 10) }
+    if case .success(let d?) = poster {
+        check(!Thumbnailer.isBlank(d), "a video that starts black gets a poster with a picture in it (\(d.count) bytes)")
+    } else {
+        check(false, "a video that starts black gets a poster")
+    }
+    // Three seconds, black for the first 1.2: the three places tried (0.3, 0.9 and 1.5 s) fell
+    // in one two-second stretch of the frames remembered, so the second and third were answered
+    // with the first's black frame and the clip was put down as having no picture (1.1.7).
+    let brief = dir.appendingPathComponent("brief.mp4")
+    make(brief, "testsrc2=size=320x180:rate=10:duration=3,fade=t=in:st=1.2:d=0.1")
+    let briefPoster = await_ { await Thumbnailer.shared.poster(for: brief, duration: 3) }
+    if case .success(let d?) = briefPoster {
+        check(!Thumbnailer.isBlank(d), "a clip of a few seconds that starts black gets a poster with a picture in it (\(d.count) bytes)")
+    } else {
+        check(false, "a clip of a few seconds that starts black gets a poster")
+    }
+    let none = await_ { await Thumbnailer.shared.poster(for: dark, duration: 10) }
+    var noPoster = false
+    if case .success(nil) = none { noPoster = true }
+    check(noPoster, "a video that is black throughout gets no poster rather than a black one")
+    let again = await_ { await Thumbnailer.shared.poster(for: dark, duration: 10) }
+    if case .success(nil) = again { noPoster = true } else { noPoster = false }
+    check(noPoster, "and that is remembered: asked again, still none")
+    try? FileManager.default.removeItem(at: dir)
+}
 // A grab from a file that never answers (here a named pipe nothing writes to; in life a network
 // disk that stopped answering) gives up at its time limit, once, not twice (2026-12-04): such
 // grabs held the places every later grab waited for, the poster of each video start included.
@@ -1491,6 +1558,31 @@ check(ReleaseMatch.group("Movie.2010.1080p.WEB-DL") == nil && ReleaseMatch.group
 check(!ReleaseMatch.isSameRelease("Heat (1995)", as: "Heat (1995)") && !ReleaseMatch.isSameRelease("Heat.1995.srt", as: "Heat (1995)")
       && ReleaseMatch.closeness("Heat (1995)", to: "Heat (1995)") == 1 && ReleaseMatch.closeness("Heat.1995.srt", to: "Heat (1995)") == 1,
       "subtitle match: a plain name equal to the video's is a close match, not the same release")
+// 1.1.7: a title's own words aren't its release ("web" in "Charlotte's Web"), and a second "web" still is.
+check(!ReleaseMatch.isSameRelease("Charlotte's Web (2006)", as: "Charlotte's Web (2006)")
+      && ReleaseMatch.closeness("Charlotte's Web (2006)", to: "Charlotte's Web (2006)") == 1
+      && ReleaseMatch.isSameRelease("Charlottes.Web.2006.1080p.WEB.x264-GRP", as: "Charlottes.Web.2006.720p.WEB.x264-GRP")
+      && ReleaseMatch.closeness("Charlottes.Web.2006.1080p.BluRay.x264-AAA", to: "Charlottes.Web.2006.720p.BluRay.x264-BBB") == 1
+      && ReleaseMatch.closeness("Charlottes.Web.2006.1080p.BluRay.x264-AAA", to: "Charlottes.Web.2006.720p.x264-BBB") == 0,
+      "subtitle match: a word of the title isn't taken for the source")
+check(!ReleaseMatch.isSameRelease("Blade.Runner.1982.The.Final.Cut.1080p.BluRay.x264-GRP", as: "Blade.Runner.1982.1080p.BluRay.x264-GRP")
+      && ReleaseMatch.closeness("Blade.Runner.1982.The.Final.Cut.1080p.BluRay.x264-GRP", to: "Blade.Runner.1982.1080p.BluRay.x264-GRP") == -1
+      && !ReleaseMatch.isSameRelease("Aliens.1986.Special.Edition.720p.BluRay.x264-GRP", as: "Aliens.1986.1080p.BluRay.x264-GRP")
+      && !ReleaseMatch.isSameRelease("Kingdom.of.Heaven.2005.DC.1080p.BluRay.x264-GRP", as: "Kingdom.of.Heaven.2005.1080p.BluRay.x264-GRP")
+      && ReleaseMatch.isSameRelease("Kingdom.of.Heaven.2005.DC.720p.BluRay.x264-GRP", as: "Kingdom.of.Heaven.2005.Directors.Cut.1080p.BluRay.x264-GRP")
+      && ReleaseMatch.isSameRelease("Final.Destination.2000.720p.BluRay.x264-GRP", as: "Final.Destination.2000.1080p.BluRay.x264-GRP"),
+      "subtitle match: Final Cut, Special Edition and DC are other cuts, and \"final\" in a title is not one")
+check(!ReleaseMatch.isSameRelease("The.Matrix.1999.DVDRip.XviD.AC3.CD1-WAF", as: "The.Matrix.1999.DVDRip.XviD.AC3.CD2-WAF")
+      && ReleaseMatch.isSameRelease("The.Matrix.1999.DVDRip.XviD.AC3.CD2-WAF", as: "The.Matrix.1999.DVDRip.XviD.AC3.CD2-WAF")
+      && ReleaseMatch.closeness("The.Matrix.1999.DVDRip.XviD.AC3.CD1-WAF", to: "The.Matrix.1999.DVDRip.XviD.AC3.CD2-WAF") == -1
+      && ReleaseMatch.disc(["discovery", "2"]) == nil && ReleaseMatch.disc(["disc", "2"]) == 2
+      && !ReleaseMatch.isSameRelease("The.Office.UK.S01E01.720p.BluRay.x264-DEMAND", as: "The.Office.US.S01E01.720p.BluRay.x264-DEMAND")
+      && ReleaseMatch.closeness("The.Office.UK.S01E01.720p.BluRay.x264-DEMAND", to: "The.Office.US.S01E01.720p.BluRay.x264-DEMAND") == -1
+      && ReleaseMatch.isSameRelease("The.Office.US.S01E01.720p.BluRay.x264-DEMAND", as: "The.Office.US.S01E01.1080p.BluRay.x264-DEMAND"),
+      "subtitle match: the film's other disc, or another country's show, is not the same release")
+check(ReleaseMatch.closeness("Alien.3.720p.BluRay.x264-GRP", to: "Alien.1080p.BluRay.x264-GRP") == 0
+      && ReleaseMatch.closeness("Alien.720p.BluRay.x264-AAA", to: "Alien.1080p.BluRay.x264-BBB") == 1,
+      "subtitle closeness: another film's name isn't close, whatever it was taken from")
 check(ReleaseMatch.isSameRelease("Heat.1995.1080p.BluRay.x264", as: "Heat.1995.1080p.BluRay.x264")
       && ReleaseMatch.isSameRelease("Heat 1995 1080p WEB-DL", as: "Heat.1995.1080p.WEB-DL")
       && ReleaseMatch.isSameRelease("Heat.1995.1080p.BluRay.x264-GRP.srt", as: "Heat.1995.1080p.BluRay.x264-GRP")
@@ -1548,6 +1640,28 @@ check(!OnlineSubtitleLookup.fits(OnlineSubtitleLookup.Saved(best: exactOne, coun
       && OnlineSubtitleLookup.fits(OnlineSubtitleLookup.Saved(best: nameOne, count: 1, checked: Date()), file: stampAtLookup)
       && OnlineSubtitleLookup.fits(OnlineSubtitleLookup.Saved(best: nil, count: 0, checked: Date()), file: stampAtLookup),
       "OpenSubtitles lookup: an exact match kept before files were stamped is looked up again; one by name is kept")
+// 1.1.7: a kept result from before a field was added still reads (the fields missing here came
+// later), and a lookup that can't be read is dropped alone, not with what was taken off a video.
+let olderStore = Data(#"{"lookups":{"a":{"best":{"fileID":7,"release":"R","fileName":"f.srt","language":"en","downloads":3,"hearingImpaired":false,"hashMatch":true,"title":"T"},"count":1,"checked":0},"b":{"best":"nonsense","count":"x"}},"rejected":{"/v.mkv":[7]},"automatic":["/v.en.srt"]}"#.utf8)
+let olderRead = try? JSONDecoder().decode(OnlineSubtitleLookup.Store.self, from: olderStore)
+check(olderRead?.lookups.count == 1 && olderRead?.lookups["a"]?.best?.fileID == 7 && olderRead?.lookups["a"]?.best?.hashMatch == true
+      && olderRead?.lookups["a"]?.best?.closeness == 0 && olderRead?.rejected["/v.mkv"] == [7] && olderRead?.automatic == ["/v.en.srt"],
+      "OpenSubtitles lookup: an older kept result reads, and an unreadable lookup doesn't lose the removed and installed lists")
+check((try? JSONDecoder().decode(OnlineSubtitleLookup.Store.self, from: Data(#"{"k":{"best":null,"count":0,"checked":0}}"#.utf8))) == nil,
+      "OpenSubtitles lookup: 1.1.4's file, lookups alone, is still told apart")
+// A link asked for is kept until its file is saved, so a failed fetch doesn't ask (and count) again.
+OpenSubtitlesClient.keepLink(URL(string: "https://example.invalid/a.srt"), for: 4242)
+let keptLink = OpenSubtitlesClient.askedLink(for: 4242)
+OpenSubtitlesClient.keepLink(nil, for: 4242)
+check(keptLink?.lastPathComponent == "a.srt" && OpenSubtitlesClient.askedLink(for: 4242) == nil && OpenSubtitlesClient.askedLink(for: 1) == nil,
+      "OpenSubtitles: a download link is kept by file until its file is saved")
+// Text read from a file's picture subtitles counts from the file's first moment.
+let lateCues = [Subtitle(index: 1, startTimestamp: 605, endTimestamp: 608), Subtitle(index: 2, startTimestamp: 599.5, endTimestamp: nil)]
+PictureSubtitleOCR.rebase(lateCues, fileStart: 600)
+let onTime = [Subtitle(index: 1, startTimestamp: 5, endTimestamp: 8)]
+PictureSubtitleOCR.rebase(onTime, fileStart: 0)
+check(lateCues[0].startTimestamp == 5 && lateCues[0].endTimestamp == 8 && lateCues[1].startTimestamp == 0 && lateCues[1].endTimestamp == nil
+      && onTime[0].startTimestamp == 5, "picture subtitles: cues from a file that starts at 600 s are moved to the film's clock")
 let unstamped = try? JSONDecoder().decode([String: OnlineSubtitleLookup.Saved].self, from: Data(#"{"k":{"best":null,"count":0,"checked":0}}"#.utf8))
 let stampedBack = (try? JSONEncoder().encode(stampedEntry)).flatMap { try? JSONDecoder().decode(OnlineSubtitleLookup.Saved.self, from: $0) }
 check(unstamped?["k"] != nil && unstamped?["k"]?.file == nil && stampedBack?.file.map { $0.same(as: stampAtLookup) } == true,
@@ -1568,6 +1682,14 @@ for (file, shown) in everyday {
 // The title written into a file (a TV reading the file itself would show it)
 let taggedJSON = #"{"format":{"duration":"10","format_name":"mov","tags":{"title":"The.Sopranos.S04E07.1080p.BluRay.x265-RARBG"}},"streams":[]}"#
 let untaggedJSON = #"{"format":{"duration":"10","format_name":"mov"},"streams":[]}"#
+// A length no film has (a damaged header) counts as not known.
+do {
+    func length(_ said: String) -> Double? {
+        (try? MediaProbe.parse(Data(#"{"format":{"duration":"\#(said)","format_name":"matroska,webm"},"streams":[]}"#.utf8)))?.duration
+    }
+    check(length("5400.5") == 5400.5 && length("99999999999.0") == 0 && length("-3") == 0 && length("inf") == 0 && length("nan") == 0,
+          "probe: a length of billions of seconds, a negative one or one that isn't a number is taken as unknown (\(length("99999999999.0") ?? -1))")
+}
 check((try? MediaProbe.parse(Data(taggedJSON.utf8)))?.embeddedTitle == "The.Sopranos.S04E07.1080p.BluRay.x265-RARBG"
       && (try? MediaProbe.parse(Data(untaggedJSON.utf8)))?.embeddedTitle == nil, "probe: the file's own title tag is read")
 // Where the end credits start, from the file's chapters

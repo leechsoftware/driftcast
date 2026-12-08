@@ -148,8 +148,19 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
     /// What the file at `url` is: `parse(fileName:)` of its name, with its show's name taken
     /// from its folder when the name starts with the episode's number (`fullName(of:)`).
     static func parse(url: URL) -> MediaTitle {
-        parse(fileName: fullName(of: url))
+        // A sound file's number is its track's, not an episode's: "Pink Floyd - The Wall - 05 -
+        // Another Brick in the Wall.flac" was shown as "Pink Floyd - The Wall E5" and looked
+        // up as a television episode (until 1.1.7). Its name is shown as words.
+        if soundExtensions.contains(url.pathExtension.lowercased()) {
+            let name = url.deletingPathExtension().lastPathComponent
+            let found = plainTitle(name)
+            return found.title.contains(where: { $0.isLetter || $0.isNumber }) ? found : MediaTitle(title: name)
+        }
+        return parse(fileName: fullName(of: url))
     }
+
+    /// The sound files among `Library.videoExtensions`.
+    static let soundExtensions: Set<String> = ["mp3", "m4a", "flac", "wav", "aac", "ogg", "opus"]
 
     /// The file's name without its extension, with its show's name put in front when the name
     /// starts with the episode's number: "Breaking Bad/Season 1/S01E01 - Pilot.mkv" is "Breaking
@@ -253,8 +264,11 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
                   let range = Range(m.range, in: s) else { continue }
             // "Star Wars Episode 4 A New Hope 1977" is a film: "Episode 4" with no season, then
             // more of the name, then the year it came out.
+            // So is "Harry Potter - 02 - Chamber of Secrets (2002)": the word after the number
+            // is the first one with a letter or a digit in it, not the hyphen before it.
             if !marker.hasSeason, let (_, year) = filmYear(in: s), year.lowerBound >= range.upperBound,
-               let next = s[range.upperBound..<year.lowerBound].split(separator: " ").first,
+               let next = s[range.upperBound..<year.lowerBound].split(separator: " ")
+                   .first(where: { $0.contains { $0.isLetter || $0.isNumber } }),
                next.contains(where: \.isLetter), !isReleaseTag(next) { continue }
             func number(_ i: Int) -> Int? { i == 0 ? nil : Range(m.range(at: i), in: s).flatMap { Int(s[$0]) } }
             let season = number(marker.season)
@@ -391,7 +405,7 @@ struct MediaTitle: Equatable, Hashable, Sendable, Codable {
 
     /// "my-summer-vacation-2023" -> "my summer vacation 2023": a name written with hyphens for
     /// spaces. Hyphens between numbers (a date) stay; a single hyphen ("Spider-Man") is left alone.
-    private static func wordsFromSlug(_ name: String) -> String {
+    static func wordsFromSlug(_ name: String) -> String {
         guard !name.contains(where: { $0 == " " || $0 == "." || $0 == "_" }),
               name.filter({ $0 == "-" }).count >= 2 else { return name }
         // "Spider-Man-2", "X-Men-2": a hyphenated title and its number, not words joined by hyphens.

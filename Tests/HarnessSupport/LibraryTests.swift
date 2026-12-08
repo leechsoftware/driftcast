@@ -354,6 +354,14 @@ import Foundation
         try! fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: json.path)
         check(refused && threw && (try? Data(contentsOf: json)) == before,
               "watched list: a list that can't be opened is left as it is, not replaced by one entry")
+        // A file that opens but isn't the list is one that couldn't be read, not an empty
+        // list: Export said "No videos have been played yet" for it (until 1.1.7).
+        let (damagedDir, _) = folder("watched-damaged")
+        try! Data("{ \"not\": \"the list\"".utf8).write(to: WatchedList.jsonURL(in: damagedDir))
+        let damagedThrew = (try? WatchedList.readEntries(in: damagedDir)) == nil
+        try! Data("  \n".utf8).write(to: WatchedList.jsonURL(in: damagedDir))
+        check(damagedThrew && (try? WatchedList.readEntries(in: damagedDir)) == [] && WatchedList.entries(in: damagedDir).isEmpty,
+              "watched list: a damaged list is reported as one that couldn't be read; an empty file is an empty list")
     }
 
     // MARK: Names made from file names
@@ -396,6 +404,24 @@ import Foundation
         ("Party - 12.05.2023", "Party - 12.05.2023"),
         ("Rocky - 2", "Rocky - 2"),
     ]
+    // 1.1.7: a numbered film, a sound file's track number, and a show named with hyphens.
+    do {
+        let potter = MediaTitle.parse(fileName: "Harry Potter - 02 - Chamber of Secrets (2002)")
+        let fan = MediaTitle.parse(fileName: "Some Show - 03 - The One With The Title")
+        check(!potter.isEpisode && potter.year == 2002 && potter.title.hasPrefix("Harry Potter") && potter.title.contains("Chamber of Secrets")
+              && fan.isEpisode && fan.episode == 3,
+              "a film numbered within its series and named with its year is a film (\(potter.displayName)); the same shape with no year is still an episode (\(fan.displayName))")
+        let song = MediaTitle.parse(url: URL(fileURLWithPath: "/Music/The Wall/Pink Floyd - The Wall - 05 - Another Brick in the Wall.flac"))
+        let asVideo = MediaTitle.parse(url: URL(fileURLWithPath: "/Shows/Pink Floyd - The Wall - 05 - Another Brick in the Wall.mkv"))
+        let numbered = MediaTitle.parse(url: URL(fileURLWithPath: "/Music/The Wall/05.mp3"))
+        check(!song.isEpisode && song.title.contains("05") && song.title.contains("Another Brick") && asVideo.isEpisode && numbered.title == "05",
+              "a sound file's number is its track's, not an episode's (\(song.displayName); as a video: \(asVideo.displayName); \(numbered.displayName))")
+        let slugs = SeriesName.group(["the-sopranos-s01e01", "the-sopranos-s01e02"]).series.map(\.title)
+        let dotted = SeriesName.group(["9-1-1.S02E03", "9-1-1.S02E04"]).series.map(\.title)
+        check(slugs == ["The Sopranos S1"] && SeriesName.title(fromFileName: "the-sopranos-s01e01") == "The Sopranos"
+              && MediaTitle.parse(fileName: "the-sopranos-s01e01").displayName == "The Sopranos S1 E1" && dotted == ["9-1-1 S2"],
+              "series: a show named with hyphens for spaces gets the playlist its rows are shown under (\(slugs), \(dotted))")
+    }
     for (file, shown) in named {
         let got = MediaTitle.parse(fileName: file).displayName
         check(got == shown, "display name: \(file) -> \(got)")

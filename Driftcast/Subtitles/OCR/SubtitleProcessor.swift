@@ -315,7 +315,9 @@ struct SubtitleProcessor {
         string.unicodeScalars.contains { scalar in
             guard scalar.properties.isAlphabetic else { return false }
             switch scalar.value {
-            case 0x41 ... 0x5A, 0x61 ... 0x7A, 0xC0 ... 0x24F, 0x1E00 ... 0x1EFF:
+            // 0xAA, 0xBA and 0xB5: "ª" and "º" (Spanish, Portuguese and Italian "2ª", "1º") and
+            // "µ", letters that sit below the accented ones.
+            case 0x41 ... 0x5A, 0x61 ... 0x7A, 0xAA, 0xB5, 0xBA, 0xC0 ... 0x24F, 0x1E00 ... 0x1EFF:
                 return false
             default:
                 return true

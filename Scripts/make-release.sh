@@ -26,7 +26,11 @@ trap '[ "${DONE:-}" = yes ] && rm -rf "$WORK" || echo "kept for inspection: $WOR
 ARCHIVE="$WORK/Driftcast.xcarchive"
 EXPORT="$WORK/export"
 
-[ -x Vendor/ffmpeg/ffmpeg ] || { echo "Vendor/ffmpeg is missing: run Scripts/bundle-ffmpeg.sh first" >&2; exit 1; }
+# All of it: the release must carry the programs' licenses, and a fetch that failed part-way
+# could leave the programs without them.
+if [ ! -x Vendor/ffmpeg/ffmpeg ] || [ ! -x Vendor/ffmpeg/ffprobe ] || [ ! -s Vendor/ffmpeg/COPYING.GPLv3 ]; then
+    echo "Vendor/ffmpeg is missing or incomplete: run Scripts/bundle-ffmpeg.sh first" >&2; exit 1
+fi
 mkdir -p "$OUT"
 echo "== Driftcast $VERSION"
 
@@ -49,7 +53,10 @@ xcodebuild archive -project "$PROJECT" -scheme Driftcast -configuration Release 
 
 echo "== signing with the Developer ID and sending to Apple for notarization"
 xcodebuild -exportArchive -archivePath "$ARCHIVE" -exportOptionsPlist "$WORK/export.plist" \
-    -exportPath "$EXPORT" -allowProvisioningUpdates 2>&1 | grep -E 'error:|EXPORT (SUCCEEDED|FAILED)' || true
+    -exportPath "$EXPORT" -allowProvisioningUpdates 2>&1 | tee "$WORK/export.log" | grep -E 'error:|EXPORT (SUCCEEDED|FAILED)' || true
+# An export that failed has sent nothing to Apple: waiting for an answer would take twenty
+# minutes to say "did not finish in time".
+if grep -q 'EXPORT FAILED' "$WORK/export.log"; then echo "the export failed: $WORK/export.log" >&2; exit 1; fi
 
 echo "== waiting for Apple's answer"
 APP=""
@@ -64,8 +71,20 @@ done
 
 echo "== checking the notarized app"
 xcrun stapler validate "$APP" | tail -1
-codesign --verify --deep --strict "$APP" && echo "signature: valid"
-spctl --assess --type execute "$APP" && echo "Gatekeeper: accepted"
+# Each on a line of its own: "check && echo" doesn't stop the script when the check fails
+# (set -e leaves the left side of && alone), and the release went on without the line.
+codesign --verify --deep --strict "$APP"
+echo "signature: valid"
+spctl --assess --type execute "$APP"
+echo "Gatekeeper: accepted"
+# The key for online subtitle search is put in by a build phase that only notes it when the
+# keychain doesn't give the key (a locked keychain, a new Mac), and the release then went out
+# with the search dead for everyone. A fork with no key of its own sets DRIFTCAST_NO_SUBTITLE_KEY=1.
+if [ -s "$APP/Contents/Resources/OpenSubtitles.key" ]; then
+    echo "subtitle search key: embedded"
+elif [ "${DRIFTCAST_NO_SUBTITLE_KEY:-}" != 1 ]; then
+    echo "the app has no key for online subtitle search (Scripts/set-subtitle-key.sh); set DRIFTCAST_NO_SUBTITLE_KEY=1 to release without one" >&2; exit 1
+fi
 BUILT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")
 [ "$BUILT" = "$VERSION" ] || { echo "the app says $BUILT but the project says $VERSION" >&2; exit 1; }
 lipo -archs "$APP/Contents/MacOS/Driftcast" | sed 's/^/architectures: /'
