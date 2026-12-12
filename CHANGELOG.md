@@ -3,7 +3,7 @@
 What is new and what was fixed in each version, newest first. Downloads and the notes for
 earlier versions are on the [releases page](https://github.com/leechsoftware/driftcast/releases).
 
-## 1.1.8 (not released yet)
+## 1.1.8 (12 December 2026)
 
 ### New
 

@@ -9,10 +9,10 @@ your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so nearly any file plays on nearly
 any device without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.7 (build 24): 1.1.7 was released on 7 December 2026 and
+This document describes version 1.1.8 (build 25), released on 12 December 2026; what changed
+in it is marked "(new in 1.1.8)" or "since 1.1.8". 1.1.7 was released on 7 December 2026 and
 published again the next day, under the same number, with what is marked "since 1.1.7 build
-24" below. What has been added since for 1.1.8, which is not released yet, is marked "(new in
-1.1.8)". It is written from the source code, so every statement below corresponds to something the code
+24" below. It is written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
 version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)" or "since
 1.1.2", what changed in 1.1.3 "(new in 1.1.3)" or "since 1.1.3", and so on through 1.1.8.
@@ -1471,7 +1471,7 @@ local-network permission.
 - **Left from that review:** nothing on its list. What stays untried is said above and
   under each feature: AirPlay and every Chromecast path on real devices, and the drop
   between rows by hand.
-- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 810 on 4 December 2026, after the fixes from a review of the whole source; 841 in 1.1.7; 938 in 1.1.7 build 24; 949 for 1.1.8 so far; 679 in 1.1.4, the new ones on the built-in key's file,
+- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 810 on 4 December 2026, after the fixes from a review of the whole source; 841 in 1.1.7; 938 in 1.1.7 build 24; 949 in 1.1.8; 679 in 1.1.4, the new ones on the built-in key's file,
   subtitle closeness and order, the search's notice and the lookup's offers and cache) covers the
   names, the orders, the time left, playlists and their saved files, missing videos, where
   later episodes go, the updater, the subtitle readers and the Chromecast messages. The rest
