@@ -3,6 +3,27 @@
 What is new and what was fixed in each version, newest first. Downloads and the notes for
 earlier versions are on the [releases page](https://github.com/leechsoftware/driftcast/releases).
 
+## 1.1.8 (not released yet)
+
+### New
+
+- **A Play button** in the details panel starts or resumes the video.
+- **Icons under a video's title** in the details panel show what its file holds. Hover over one for details, such as "4K Ultra HD, 3840 × 2160".
+  - **TV-MA, R, PG-13:** the age rating, in a gray box.
+  - **4K, HD or SD:** the picture's size.
+  - **HDR10, HLG or Dolby Vision:** high dynamic range.
+  - **Dolby Atmos or DTS:X**, with the spatial sound icon: sound placed all around you.
+  - **Dolby TrueHD, Dolby Digital Plus, Dolby Digital, DTS-HD Master Audio or DTS:** the best sound in the file.
+  - **5.1 or 7.1:** surround sound.
+  - **AD:** an audio description track for blind and low-vision viewers.
+  - **Speech bubble:** subtitles, in the file or beside it.
+- **The video window's title** names the episode and the picture's quality: "The Sopranos S4 E7 · Denial, Anger, Acceptance · 1080p".
+
+### Changed
+
+- **Time left** in the list reads "22m, 14s left".
+- **Episode names** in the list are larger and bold.
+
 ## 1.1.7 (7 December 2026)
 
 ### Changed

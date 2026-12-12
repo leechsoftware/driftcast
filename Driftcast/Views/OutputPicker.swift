@@ -216,6 +216,8 @@ struct VideoWindow: View {
     @StateObject private var picture = PictureSize()
     /// The room the window had when the person began to resize it.
     @State private var roomBeforeResize: NSSize?
+    /// The playing episode's name, once it has been looked up, for the window's title.
+    @State private var episodeName: String?
 
     /// The player whose picture is in the window: this Mac's, or while casting the silent copy.
     private var shownPlayer: AVPlayer { castingName == nil ? player.localTarget.player : player.mirror.player }
@@ -311,7 +313,33 @@ struct VideoWindow: View {
             // Opened by the app when a video starts, never brought back by macOS at launch.
             window.isRestorable = false
         })
-        .navigationTitle(player.output == .local ? (player.nowPlaying?.displayName ?? "Video") : "Video")
+        // The episode's name for the title, from the details the playlist row looked up (or,
+        // for a video played the moment it was added, the lookup it started). Films need none.
+        .task(id: TitleKey(url: player.nowPlaying?.url, title: player.nowPlaying?.parsedTitle)) {
+            episodeName = nil
+            guard let item = player.nowPlaying, item.parsedTitle.isEpisode else { return }
+            var details = await MetadataLookup.shared.cached(for: item.url)
+            if details == nil, MetadataLookup.isEnabled, !Task.isCancelled {
+                details = await MetadataLookup.shared.details(for: item.url, urgent: true)
+            }
+            if Task.isCancelled { return }
+            episodeName = details?.isEpisode == true ? details?.episodeTitle : nil
+        }
+        .navigationTitle(windowTitle)
+    }
+
+    /// What the episode's name was looked up for: the video, and what it is taken to be (a
+    /// title corrected with Search by Title looks again).
+    private struct TitleKey: Hashable {
+        let url: URL?
+        let title: MediaTitle?
+    }
+
+    /// "The Sopranos S4 E7 · Denial, Anger, Acceptance · 1080p" (`MediaItem.windowTitle`).
+    /// While casting the window says "Video", as it always has.
+    private var windowTitle: String {
+        guard player.output == .local, let item = player.nowPlaying else { return "Video" }
+        return item.windowTitle(episodeName: episodeName, quality: player.info?.video?.qualityName)
     }
 }
 

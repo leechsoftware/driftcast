@@ -11,10 +11,11 @@ any device without waiting and without quality loss where none is needed.
 
 This document describes version 1.1.7 (build 24): 1.1.7 was released on 7 December 2026 and
 published again the next day, under the same number, with what is marked "since 1.1.7 build
-24" below. It is written from the source code, so every statement below corresponds to something the code
+24" below. What has been added since for 1.1.8, which is not released yet, is marked "(new in
+1.1.8)". It is written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
 version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)" or "since
-1.1.2", what changed in 1.1.3 "(new in 1.1.3)" or "since 1.1.3", and so on through 1.1.7.
+1.1.2", what changed in 1.1.3 "(new in 1.1.3)" or "since 1.1.3", and so on through 1.1.8.
 
 ---
 
@@ -29,6 +30,14 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   separately as "Speakers (audio only)".
 - Plays to **Apple TV** and **AirPlay 2 TVs** (Samsung, LG, Sony, Roku, Vizio, Hisense and
   others) through the system AirPlay picker.
+- **The video window's title** (new in 1.1.8; the user's request, 2026-12-12) is the video's
+  name as the list shows it, an episode's name once it has been looked up, and the picture's
+  quality from the file, its size and HDR (`MediaItem.windowTitle`, `MediaInfo.Video.qualityName`):
+  "The Sopranos S4 E7 · Denial, Anger, Acceptance · 1080p", "Heat (1995) · 4K HDR10". It was the
+  name alone. An episode's name that only says its number ("Episode 7") is left out, a name
+  the person typed stays as typed with the quality after it, and while casting the window
+  still says "Video". The episode's name comes from the details the playlist row looked up
+  (or the lookup a video played the moment it was added started); films need none.
 - Plays on **this Mac** in its own resizable video window. Since 1.1.3 the window has
   Driftcast's own controls in place of the standard macOS ones: a bar that shows while the
   pointer moves over the picture, with the timeline, Mute, Previous, back and forward 10
@@ -147,6 +156,38 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   video.
 
 ### Film and show details
+- **Marks and a Play button** (new in 1.1.8; the user's request, 2026-12-12, with Netflix's
+  details screen as the pattern, "or close"). Under the title in the details panel, a row of
+  marks for what the video is and what its file holds (`FeatureBadgeRow`,
+  `MediaInfo.featureBadges`), each with a tooltip that says more:
+  - the age rating in a gray box (until then it stood in the line under the title, "1h 0m ·
+    TV-MA · AMC");
+  - 8K, 4K, HD or SD in an outlined box, by the picture's size as `resolutionName` measures it
+    ("4K Ultra HD, 3840 × 2160");
+  - HDR10 or HLG in a box, and Dolby Vision as a bold "Dolby" over a small "Vision" (the
+    tooltip gives its profile);
+  - the best sound among the file's tracks as a bold word over a small one: Dolby Atmos
+    (TrueHD or E-AC-3 with Atmos) and DTS:X after a head among sound waves
+    (`person.spatialaudio.fill` on macOS 26, `person.wave.2.fill` before), then Dolby TrueHD,
+    DTS-HD Master Audio, Dolby Digital Plus, DTS-HD, Dolby Digital and DTS. AAC, MP3, FLAC,
+    PCM and the like get no mark;
+  - 5.1, 6.1 or 7.1 in a box, for the most channels any track has;
+  - a slanted "AD" with sound waves when a track is flagged for the visually impaired or named
+    "Audio Description", "Descriptive" or "Described Video" (`MediaInfo.Audio.isDescription`);
+  - a captions bubble when the video has subtitles to choose from, in the file or beside it
+    (not with "I don't care about subtitles" on).
+
+  The marks say what the file holds, not what a device is sent: a 4K HDR10 film converted
+  for an older TV is still marked 4K and HDR10. They go on to a second line when the panel is
+  too narrow. No Dolby or Netflix logos are used, only words and SF Symbols. Under the marks
+  is a full-width rounded Play button (`PlayPillButton`): white with black words in Dark Mode,
+  as on the user's screenshot, and black with white words in Light Mode, where white would
+  vanish (the user left the color to Claude). It says Play, or Resume for a video started
+  before (which goes on where it was left; the tooltip says where), and Pause or Resume for
+  the video playing. It plays the video in the playlist on screen when it is there, else in
+  the first playlist that has it, and is grayed out for a file that can't be read. Until then
+  the panel had no Play, at the user's earlier word. Seen in pictures drawn off screen in both
+  appearances; not yet looked at by Claude in the running app.
 - A **details panel** beside the playlist (toolbar button, ⌥⌘I, or View > Show Details, which reads Hide Details while it is open) shows
   the selected or playing video's poster, title, year, running time, age rating, network,
   genres, ratings, director, writers, cast and plot; for an episode, the show's details plus
@@ -169,7 +210,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   user's request, 2026-11-22). In the list, an episode's own name is in the gray line
   under its name, between the time left and the year. (In 1.1.4 it was at the end of the
   name line, "The Sopranos S4 E8 · Mergers & Acquisitions"; the user asked for the earlier
-  style back, and since 1.1.5 it is in the lower line again.) In the list, a video whose file is gone shows its warning
+  style back, and since 1.1.5 it is in the lower line again. Since 1.1.8 it is bold and two
+  points larger than the rest of that line, the user's request, 2026-12-12.) In the list, a video whose file is gone shows its warning
   triangle in red where its picture was (same day; it was gray, as it still is for a file
   that is there but can't be read). An episode's air date is the line under the genres, "Aired 2002-11-03" (the
   user's placing, 2026-11-22; it was a row of its own under the cast). A video with no poster (a film nothing was found for, or a plain video such as a screen
@@ -297,7 +339,8 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   it. Return keeps what
   was typed; so does clicking elsewhere; Esc leaves the name as it was. The name is shown as
   typed, with no episode number or year added, in the list, the playback bar, the video
-  window's title, the TV's pause and seek panel (as its one line) and the watched list, and
+  window's title (since 1.1.8 with the picture's quality after it, "Tony's therapy one ·
+  1080p"), the TV's pause and seek panel (as its one line) and the watched list, and
   it heads the details panel when nothing was found online. A Chromecast keeps the name it
   was sent until the video is next started. The name is kept by the file's path, so it is the
   same in every playlist. Since 4 December 2026 Delete File forgets it, and a title corrected
@@ -613,7 +656,9 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   empty, untouched playlist that is dropped on becomes the first season's. A
   playlist made by 1.1.1 that is named after the show and holds a single season is renamed
   to that season when more of the show is added; one that mixes seasons is left alone.
-- Each row shows a poster frame, the cleaned name, the time left, the stream summary (codec,
+- Each row shows a poster frame, the cleaned name, the time left (since 1.1.8 spelled out,
+  "22m, 14s left" or "1h, 5m, 9s left", as the casting window says it; it was "22:14 left"), the
+  stream summary (codec,
   resolution, HDR, audio, track and subtitle counts), and on the right the duration with a bar
   under it of how much has been watched. The bars form one column down the list: blue while
   there is more to watch, green once the video is finished. A video counts as finished where
@@ -1426,7 +1471,7 @@ local-network permission.
 - **Left from that review:** nothing on its list. What stays untried is said above and
   under each feature: AirPlay and every Chromecast path on real devices, and the drop
   between rows by hand.
-- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 810 on 4 December 2026, after the fixes from a review of the whole source; 841 in 1.1.7; 938 in 1.1.7 build 24; 679 in 1.1.4, the new ones on the built-in key's file,
+- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 810 on 4 December 2026, after the fixes from a review of the whole source; 841 in 1.1.7; 938 in 1.1.7 build 24; 949 for 1.1.8 so far; 679 in 1.1.4, the new ones on the built-in key's file,
   subtitle closeness and order, the search's notice and the lookup's offers and cache) covers the
   names, the orders, the time left, playlists and their saved files, missing videos, where
   later episodes go, the updater, the subtitle readers and the Chromecast messages. The rest

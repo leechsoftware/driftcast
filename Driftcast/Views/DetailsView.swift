@@ -122,6 +122,8 @@ struct DetailsView: View {
                             VStack(alignment: .leading, spacing: 14) {
                                 artwork
                                 heading(item)
+                                featureBadges
+                                playButton(item)
                                 if !hideNotices { captionsLine(proxy) }
                                 if let found = details {
                                     // Wikipedia's words, once they are in (`leads`).
@@ -444,7 +446,7 @@ struct DetailsView: View {
             let year = details?.year.map(String.init) ?? parsed?.year.map(String.init)
             let line = [
                 details?.runtimeText ?? info.flatMap { $0.duration > 0 ? formatTime($0.duration) : nil },
-                details?.certificate,
+                // (The age rating is a gray box in the marks under this, `featureBadges`.)
                 details?.network,
             ].compactMap { $0 }
             // The year (in black), length and genres, with the ratings at the right edge beside them.
@@ -542,7 +544,44 @@ struct DetailsView: View {
             .font(.caption)
     }
 
-    /// Show in Finder only; playing is the row's and the bar's job (the user asked for no Play here).
+    /// Marks under the title, drawn like Netflix's (`FeatureBadgeRow`): the age rating in a
+    /// gray box (it was in the line under the title, "1h 0m · TV-MA · AMC", until 2026-12-12),
+    /// then what the file holds, "4K", "Dolby Vision", "5.1"... (`FeatureBadge`). The captions
+    /// mark is left out with "I don't care about subtitles" on, as the captions line is.
+    @ViewBuilder private var featureBadges: some View {
+        let rating = details?.certificate.flatMap { $0.isEmpty ? nil : FeatureBadge(text: $0, help: "Rated \($0)", look: .filled) }
+        let badges = [rating].compactMap { $0 } + (info?.featureBadges(subtitles: hideNotices ? 0 : captionChoices.count) ?? [])
+        if !badges.isEmpty { FeatureBadgeRow(badges: badges) }
+    }
+
+    /// A big Play button under the title, like a streaming service's (the user's request,
+    /// 2026-12-12, reversing their earlier "no Play here"). "Resume" for a video started
+    /// before, which goes on where it was left; for the video playing, Pause and Resume.
+    private func playButton(_ item: MediaItem) -> some View {
+        let isCurrent = player.nowPlaying?.url == item.url
+        let resume = isCurrent ? nil : library.resumePosition(for: item.url)
+        let title = isCurrent ? (player.isPlaying ? "Pause" : "Resume") : (resume != nil ? "Resume" : "Play")
+        let help = isCurrent ? (player.isPlaying ? "Pause the video" : "Go on playing")
+            : resume.map { "Resume from \(formatTime($0))" } ?? "Play the video"
+        return PlayPillButton(title: title, systemImage: isCurrent && player.isPlaying ? "pause.fill" : "play.fill") {
+            if isCurrent {
+                player.togglePause()
+            } else {
+                // In the playlist on show when the video is in it, else the first that has it,
+                // so Next goes on through that list.
+                let list = [library.selectedPlaylist].compactMap { $0 }.first { $0.items.contains { $0.url == item.url } }
+                    ?? library.playlists.first { $0.items.contains { $0.url == item.url } }
+                let entry = list?.items.first { $0.url == item.url } ?? item
+                player.play(entry, queue: list?.items ?? [entry])
+            }
+        }
+        // A file that couldn't be read (gone, or not a video) has nothing to play.
+        .disabled(infoError != nil)
+        .help(help)
+    }
+
+    /// Show in Finder; Play is the big button under the title (2026-12-12; until then playing
+    /// was the row's and the bar's job alone, at the user's word).
     private func actions(_ item: MediaItem) -> some View {
         HStack {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }

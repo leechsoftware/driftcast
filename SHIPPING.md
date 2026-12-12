@@ -68,6 +68,9 @@ Per release:
    `gh release create v1.1.3 Releases/1.1.3/Driftcast-1.1.3.dmg Releases/1.1.3/Driftcast-1.1.3.zip --title "Driftcast 1.1.3" --notes-file notes.md`
    (with Driftcast's own token in `GH_TOKEN`; see the note on accounts below). Drafts and
    pre-releases are not offered to the app.
+   The notes are the version's section of `CHANGELOG.md` and nothing more: no line above it
+   about downloading the DMG or using Check for Updates (the owner's word, 2026-12-12, when it
+   was taken off the 1.1.7 release).
    End the notes with a line of their own, `<!-- build 24 -->`, with the build number
    (`CURRENT_PROJECT_VERSION`) in it. GitHub doesn't show the line and the update dialog
    drops it (since 1.1.3); Check for Updates reads it. It is what lets a version be published again

@@ -334,6 +334,70 @@ import Foundation
         TitleOverrides.reload()
     }
 
+    // MARK: The video window's title
+
+    do {
+        let episode = MediaItem(url: URL(fileURLWithPath: "/tmp/harness-window-title/The.Sopranos.S04E07.1080p.BluRay.x265-RARBG.mkv"))
+        let film = MediaItem(url: URL(fileURLWithPath: "/tmp/harness-window-title/Heat.1995.2160p.UHD.BluRay.mkv"))
+        func picture(_ w: Int, _ h: Int, transfer: String? = nil, dolbyVision: Bool = false) -> MediaInfo.Video {
+            MediaInfo.Video(index: 0, codec: "hevc", codecTag: "hvc1", profile: nil, pixFmt: "yuv420p10le",
+                            width: w, height: h, fps: 24, colorTransfer: transfer, isDolbyVision: dolbyVision)
+        }
+        check(picture(1920, 1080).qualityName == "1080p" && picture(3840, 2160, transfer: "smpte2084").qualityName == "4K HDR10"
+              && picture(3840, 1600, dolbyVision: true).qualityName == "4K Dolby Vision" && picture(1280, 720, transfer: "arib-std-b67").qualityName == "720p HLG",
+              "a picture's quality is its size and its HDR (\(picture(3840, 2160, transfer: "smpte2084").qualityName))")
+        let full = episode.windowTitle(episodeName: "Denial, Anger, Acceptance", quality: "1080p")
+        check(full == "The Sopranos S4 E7 · Denial, Anger, Acceptance · 1080p"
+              && episode.windowTitle(episodeName: nil, quality: nil) == "The Sopranos S4 E7"
+              && episode.windowTitle(episodeName: " ", quality: "1080p") == "The Sopranos S4 E7 · 1080p",
+              "the video window names an episode with its show, number, name and quality (\(full))")
+        check(episode.windowTitle(episodeName: "Episode 7", quality: "1080p") == "The Sopranos S4 E7 · 1080p",
+              "an episode's name that only says its number is left out of the window's title")
+        check(film.windowTitle(episodeName: "Not an episode", quality: "4K HDR10") == "Heat (1995) · 4K HDR10",
+              "a film's window title is its name and quality, no episode name (\(film.windowTitle(episodeName: nil, quality: "4K HDR10")))")
+        TitleOverrides.setName("Tony's therapy one", for: episode.url)
+        let given = episode.windowTitle(episodeName: "Denial, Anger, Acceptance", quality: "1080p")
+        TitleOverrides.setName(nil, for: episode.url)
+        check(given == "Tony's therapy one · 1080p", "a name the person gave stays as typed in the window's title, with the quality (\(given))")
+
+        // The marks under the title in the details panel.
+        func track(_ codec: String, _ profile: String? = nil, channels: Int = 2, title: String? = nil, described: Bool = false) -> MediaInfo.Audio {
+            MediaInfo.Audio(index: 1, codec: codec, profile: profile, channels: channels, language: "eng", title: title, isDefault: true,
+                            isDescription: MediaInfo.Audio.isDescription(title: title, visualImpaired: described))
+        }
+        func marks(_ v: MediaInfo.Video?, _ audio: [MediaInfo.Audio], subtitles: Int = 0) -> [String] {
+            MediaInfo(duration: 60, formatName: "matroska", bitRate: nil, video: v, audio: audio, subtitles: [])
+                .featureBadges(subtitles: subtitles).map(\.text)
+        }
+        var dv = picture(3840, 2160, transfer: "smpte2084", dolbyVision: true)
+        dv.dolbyVisionProfile = 8
+        let uhd = marks(dv, [track("ac3", channels: 6), track("truehd", "Dolby TrueHD + Dolby Atmos", channels: 8),
+                             track("aac", title: "English Audio Description")], subtitles: 3)
+        check(uhd == ["4K", "Dolby Vision", "Dolby Atmos", "7.1", "AD", "Subtitles"],
+              "a 4K Dolby Vision film with Atmos, a description track and subtitles has all six marks (\(uhd))")
+        let plain = marks(picture(1280, 720), [track("aac")])
+        check(plain == ["HD"] && marks(picture(720, 480), [track("mp3")]) == ["SD"] && marks(nil, [track("flac")]) == [],
+              "a plain HD video is marked HD alone, a DVD SD, a sound file nothing (\(plain))")
+        check(marks(picture(1920, 1080, transfer: "smpte2084"), [track("dts", "DTS-HD MA + DTS:X", channels: 8)]) == ["HD", "HDR10", "DTS:X", "7.1"]
+              && marks(picture(1920, 1080), [track("dts", "DTS-HD MA", channels: 6), track("ac3", channels: 6)]) == ["HD", "DTS-HD Master Audio", "5.1"]
+              && marks(picture(1920, 1080), [track("eac3", "Dolby Digital Plus + Dolby Atmos", channels: 6)]) == ["HD", "Dolby Atmos", "5.1"]
+              && marks(picture(1920, 1080), [track("eac3", channels: 2), track("ac3", channels: 6)]) == ["HD", "Dolby Digital Plus", "5.1"],
+              "the best sound of a file's tracks is the one marked, and the most channels any has")
+        check(MediaInfo.Audio.isDescription(title: nil, visualImpaired: true) && MediaInfo.Audio.isDescription(title: "Descriptive Audio", visualImpaired: false)
+              && MediaInfo.Audio.isDescription(title: "Described Video (CAN)", visualImpaired: false)
+              && !MediaInfo.Audio.isDescription(title: "Director's Commentary", visualImpaired: false)
+              && !MediaInfo.Audio.isDescription(title: nil, visualImpaired: false),
+              "an audio description is known by its flag or its name, and a commentary isn't one")
+        let dvLook = MediaInfo(duration: 60, formatName: "matroska", bitRate: nil, video: dv, audio: [track("truehd", "Dolby TrueHD + Dolby Atmos", channels: 8)], subtitles: [])
+            .featureBadges(subtitles: 0)
+        check(dvLook.first { $0.text == "Dolby Vision" }?.look == .stacked(top: "Dolby", bottom: "Vision", icon: nil)
+              && dvLook.first { $0.text == "Dolby Atmos" }?.look == .stacked(top: "Dolby", bottom: "Atmos", icon: .spatial)
+              && dvLook.first { $0.text == "4K" }?.look == .boxed && dvLook.first { $0.text == "Dolby Vision" }?.help == "Dolby Vision high dynamic range, profile 8",
+              "Dolby Vision and Atmos are a bold word over a small one, Atmos with the spatial sound icon; 4K is boxed")
+        check(TimeLeft.spelled(22 * 60 + 14) + " left" == "22m, 14s left" && TimeLeft.spelled(3909) == "1h, 5m, 9s",
+              "the list's time left is spelled out: 22m, 14s left")
+    }
+
     // MARK: The watched list
 
     do {

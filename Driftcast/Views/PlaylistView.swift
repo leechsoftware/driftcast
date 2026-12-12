@@ -577,7 +577,7 @@ struct MediaRow: View {
                             .background(TitleMarker(id: item.id).allowsHitTesting(false))
                     }
                 }
-                Text(detail)
+                detail
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -595,7 +595,8 @@ struct MediaRow: View {
                 Text(length ?? " ")   // a space holds the line until the length is known
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
-                Text(" ").font(.caption).hidden()
+                // As tall as the detail line, which an episode's name makes taller.
+                Text(" ").font(namesEpisode ? Self.episodeNameFont : .caption).hidden()
                     .frame(width: WatchedBar.width)
                     .overlay {
                         WatchedBar(fraction: watchedFraction, finished: isWatched)
@@ -660,26 +661,40 @@ struct MediaRow: View {
         isWatched ? 1 : (library.progress[item.url.path]?.fraction ?? 0)
     }
 
-    private var detail: String {
-        if missing { return "File not found" }
-        if failed { return "Couldn't read this file" }
-        guard let info else { return item.url.deletingLastPathComponent().lastPathComponent }
-        var parts: [String] = []
+    /// An episode's name in the detail line: bold, and two points above the line's size (the
+    /// user's request, 2026-12-12; it was the line's own gray caption type).
+    static let episodeNameFont = Font.callout.bold()
+
+    /// The detail line names the episode.
+    private var namesEpisode: Bool {
+        guard !missing, !failed, info != nil, let details, details.isEpisode else { return false }
+        return details.episodeTitle?.isEmpty == false
+    }
+
+    private var detail: Text {
+        if missing { return Text("File not found") }
+        if failed { return Text("Couldn't read this file") }
+        guard let info else { return Text(item.url.deletingLastPathComponent().lastPathComponent) }
+        var parts: [Text] = []
         // Watched past the start of the credits: the time still left would only count credits.
         if isWatched {
-            parts.append("Finished")
+            parts.append(Text("Finished"))
         } else if let p = library.progress[item.url.path] {
-            parts.append("\(formatTime(max(0, p.duration - p.position))) left")
+            // "22m, 14s left", as the casting window says it (the user's request, 2026-12-12;
+            // it was "22:14 left").
+            parts.append(Text(TimeLeft.spelled(max(0, p.duration - p.position)) + " left"))
         }
         if let details {
             // The title line already says "S4 E7"; this line names the episode.
-            if details.isEpisode, let name = details.episodeTitle { parts.append(name) }
+            if details.isEpisode, let name = details.episodeTitle, !name.isEmpty {
+                parts.append(Text(name).font(Self.episodeNameFont))
+            }
             // When it came out: a film's year, the year an episode was first shown. Review
             // scores are in the details panel, with where each comes from.
-            if let year = details.listYear { parts.append(String(year)) }
+            if let year = details.listYear { parts.append(Text(String(year))) }
         }
-        parts.append(info.summary)
-        return parts.joined(separator: " · ")
+        parts.append(Text(info.summary))
+        return parts.dropFirst().reduce(parts[0]) { $0 + Text(" · ") + $1 }
     }
 }
 

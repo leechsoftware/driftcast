@@ -26,6 +26,21 @@ struct MediaItem: Identifiable, Codable, Hashable {
         if let givenName { return (givenName, nil) }
         return parsedTitle.tvLines(lookedUp: lookedUp)
     }
+    /// The video window's title: the name as the list shows it, an episode's name once it has
+    /// been looked up, and the picture's quality. "The Sopranos S4 E7 · Denial, Anger,
+    /// Acceptance · 1080p", "Heat (1995) · 4K HDR10" (the user's request, 2026-12-12; it was
+    /// the name alone). A name the person gave the video is left as they typed it, with the
+    /// quality after it; an episode's name that only says its number ("Episode 7") is left out.
+    func windowTitle(episodeName: String?, quality: String?) -> String {
+        var parts = [displayName]
+        if givenName == nil, let episode = parsedTitle.episode,
+           let name = episodeName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty,
+           name.lowercased() != "episode \(episode)" {
+            parts.append(name)
+        }
+        if let quality, !quality.isEmpty { parts.append(quality) }
+        return parts.joined(separator: " · ")
+    }
     var exists: Bool { FileManager.default.fileExists(atPath: url.path) }
 
     init(url: URL) { self.url = url }

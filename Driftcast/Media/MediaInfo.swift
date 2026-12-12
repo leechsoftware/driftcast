@@ -60,6 +60,23 @@ struct MediaInfo: Hashable, Sendable {
             return nil
         }
 
+        /// "8K", "4K", "HD" or "SD", the way a streaming service marks a title; measured like
+        /// `resolutionName` (a wide film by its width, a portrait video by its short side).
+        var definitionName: String? {
+            let long = max(width, height), short = min(width, height) > 0 ? min(width, height) : long
+            switch max(short, long * 9 / 16) {
+            case 4000...: return "8K"
+            case 2000...: return "4K"
+            case 700...: return "HD"
+            case 1...: return "SD"
+            default: return nil
+            }
+        }
+
+        /// The picture's quality in a few words, for the video window's title: "1080p",
+        /// "4K HDR10", "4K Dolby Vision". The file's own, before any conversion for a screen.
+        var qualityName: String { [resolutionName, hdrName].compactMap { $0 }.joined(separator: " ") }
+
         var summary: String {
             var parts = [Codecs.videoName(codec), resolutionName]
             if let hdr = hdrName { parts.append(hdr) } else if bitDepth > 8 { parts.append("\(bitDepth)-bit") }
@@ -76,9 +93,19 @@ struct MediaInfo: Hashable, Sendable {
         var title: String?
         var isDefault: Bool
         var sampleRate: Int = 0
+        /// A track that describes the picture for people who can't see it: flagged so in the
+        /// file, or named so ("Audio Description", "Descriptive Audio", "Described Video").
+        var isDescription = false
         var id: Int { index }
 
         var codecName: String { Codecs.audioName(codec, profile: profile) }
+
+        /// Whether a track's flags or name say it is an audio description.
+        static func isDescription(title: String?, visualImpaired: Bool) -> Bool {
+            if visualImpaired { return true }
+            guard let t = title?.lowercased() else { return false }
+            return ["audio description", "audio-description", "descriptive", "described video"].contains { t.contains($0) }
+        }
 
         var label: String {
             var parts: [String] = []
@@ -167,6 +194,102 @@ struct MediaInfo: Hashable, Sendable {
         if audio.count > 1 { parts.append("\(audio.count) audio tracks") }
         if !subtitles.isEmpty { parts.append(subtitles.count == 1 ? "1 subtitle" : "\(subtitles.count) subtitles") }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// A mark under a video's title in the details panel for what its file holds, drawn like the
+/// marks on Netflix's details screen (the user's request and pattern, 2026-12-12): "HD" in an
+/// outlined box, the sound as a bold word over a small one beside an icon ("Spatial Audio"
+/// there, "Dolby Atmos" here), "AD" with sound waves, a captions bubble. Read from the file,
+/// so they say what it has, not what a TV is sent: a 4K HDR10 film converted for an older TV
+/// is still marked 4K and HDR10.
+struct FeatureBadge: Hashable, Sendable {
+    enum Look: Hashable, Sendable {
+        /// Words in an outlined box: "HD", "4K", "5.1", "HDR10".
+        case boxed
+        /// Words in a filled gray box: an age rating, "TV-MA".
+        case filled
+        /// A bold word over a small one, after an icon when there is one: "Dolby" over "Atmos".
+        case stacked(top: String, bottom: String, icon: Icon?)
+        /// A bold slanted "AD" with sound waves after it.
+        case audioDescription
+        /// An SF Symbol alone.
+        case symbol(String)
+    }
+
+    enum Icon: Hashable, Sendable {
+        /// A head among sound waves: sound placed around the listener (Dolby Atmos, DTS:X).
+        case spatial
+    }
+
+    /// What the mark says, for a boxed mark the words in the box.
+    var text: String
+    /// Said in the tooltip and to VoiceOver: "4K Ultra HD, 3840 × 2160".
+    var help: String
+    var look: Look = .boxed
+}
+
+extension MediaInfo {
+    /// The marks for this file, in the order Netflix shows them: the picture's size, its HDR,
+    /// the best sound, surround channels, an audio description, then subtitles. `subtitles`
+    /// counts the ones to choose from, in the file and beside it.
+    func featureBadges(subtitles: Int) -> [FeatureBadge] {
+        var badges: [FeatureBadge] = []
+        if let v = video, let grade = v.definitionName {
+            let size = "\(v.width) × \(v.height)"
+            switch grade {
+            case "8K": badges.append(FeatureBadge(text: grade, help: "8K, \(size)"))
+            case "4K": badges.append(FeatureBadge(text: grade, help: "4K Ultra HD, \(size)"))
+            case "HD": badges.append(FeatureBadge(text: grade, help: "HD \(v.resolutionName), \(size)"))
+            default: badges.append(FeatureBadge(text: grade, help: "Standard definition, \(size)"))
+            }
+            if let hdr = v.hdrName {
+                let profile = v.dolbyVisionProfile.map { ", profile \($0)" } ?? ""
+                let help = "\(hdr) high dynamic range\(profile)"
+                if v.isDolbyVision {
+                    badges.append(FeatureBadge(text: hdr, help: help, look: .stacked(top: "Dolby", bottom: "Vision", icon: nil)))
+                } else {
+                    badges.append(FeatureBadge(text: hdr, help: help))
+                }
+            }
+        }
+        if let best = audio.compactMap({ track in Self.sound(track).map { (sound: $0, track: track) } })
+            .max(by: { $0.sound.rank < $1.sound.rank }) {
+            let s = best.sound
+            let language = Lang.name(best.track.language).map { ", \($0)" } ?? ""
+            badges.append(FeatureBadge(text: s.name, help: "\(s.name) sound\(language)",
+                                       look: .stacked(top: s.top, bottom: s.bottom, icon: s.spatial ? .spatial : nil)))
+        }
+        if let most = audio.map(\.channels).max(), most >= 6 {
+            let layout = Codecs.channelName(most)
+            badges.append(FeatureBadge(text: layout, help: "\(layout) surround sound"))
+        }
+        if audio.contains(where: \.isDescription) {
+            badges.append(FeatureBadge(text: "AD", help: "Audio description", look: .audioDescription))
+        }
+        if subtitles > 0 {
+            badges.append(FeatureBadge(text: "Subtitles", help: subtitles == 1 ? "1 subtitle" : "\(subtitles) subtitles",
+                                       look: .symbol("captions.bubble")))
+        }
+        return badges
+    }
+
+    /// A track's sound as it is marked, ranked so the best of a file's tracks is the one shown:
+    /// its name, the name as a bold word over a small one, and whether it is placed around the
+    /// listener. Nil for sound that isn't marked (AAC, MP3, FLAC, PCM...).
+    static func sound(_ a: Audio) -> (rank: Int, name: String, top: String, bottom: String, spatial: Bool)? {
+        let profile = a.profile ?? ""
+        if a.codec == "truehd" || a.codec == "eac3", profile.contains("Atmos") { return (7, "Dolby Atmos", "Dolby", "Atmos", true) }
+        if a.codec == "dts", profile.contains("DTS:X") { return (6, "DTS:X", "DTS:X", "Audio", true) }
+        switch a.codec {
+        case "truehd": return (5, "Dolby TrueHD", "Dolby", "TrueHD", false)
+        case "dts" where profile.contains("MA"): return (4, "DTS-HD Master Audio", "DTS-HD", "Master Audio", false)
+        case "eac3": return (3, "Dolby Digital Plus", "Dolby", "Digital Plus", false)
+        case "dts" where profile.contains("HRA") || profile.contains("HD"): return (3, "DTS-HD", "DTS-HD", "Audio", false)
+        case "ac3": return (2, "Dolby Digital", "Dolby", "Digital", false)
+        case "dts": return (1, "DTS", "DTS", "Audio", false)
+        default: return nil
+        }
     }
 }
 
@@ -368,7 +491,9 @@ actor MediaProbe {
                 audio.append(MediaInfo.Audio(index: index, codec: codec, profile: s["profile"] as? String,
                                              channels: s["channels"] as? Int ?? 2, language: language,
                                              title: title, isDefault: isDefault,
-                                             sampleRate: Int(s["sample_rate"] as? String ?? "") ?? 0))
+                                             sampleRate: Int(s["sample_rate"] as? String ?? "") ?? 0,
+                                             isDescription: MediaInfo.Audio.isDescription(
+                                                title: title, visualImpaired: (disposition["visual_impaired"] as? Int) == 1)))
             case "subtitle":
                 let sub = MediaInfo.Subtitle(index: index, codec: codec, language: language, title: title,
                                              isDefault: isDefault, isForced: isForced)
