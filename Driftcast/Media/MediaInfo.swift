@@ -227,13 +227,17 @@ struct FeatureBadge: Hashable, Sendable {
     /// Said in the tooltip and to VoiceOver: "4K Ultra HD, 3840 × 2160".
     var help: String
     var look: Look = .boxed
+    /// A green checkmark at the mark's lower right: on the captions mark, subtitles from
+    /// OpenSubtitles that were installed by themselves (the user's request, 2026-12-12).
+    var checked = false
 }
 
 extension MediaInfo {
     /// The marks for this file, in the order Netflix shows them: the picture's size, its HDR,
     /// the best sound, surround channels, an audio description, then subtitles. `subtitles`
-    /// counts the ones to choose from, in the file and beside it.
-    func featureBadges(subtitles: Int) -> [FeatureBadge] {
+    /// counts the ones to choose from, in the file and beside it; `subtitlesInstalledByThemselves`
+    /// puts a green checkmark on their mark.
+    func featureBadges(subtitles: Int, subtitlesInstalledByThemselves: Bool = false) -> [FeatureBadge] {
         var badges: [FeatureBadge] = []
         if let v = video, let grade = v.definitionName {
             let size = "\(v.width) × \(v.height)"
@@ -268,8 +272,10 @@ extension MediaInfo {
             badges.append(FeatureBadge(text: "AD", help: "Audio description", look: .audioDescription))
         }
         if subtitles > 0 {
-            badges.append(FeatureBadge(text: "Subtitles", help: subtitles == 1 ? "1 subtitle" : "\(subtitles) subtitles",
-                                       look: .symbol("captions.bubble")))
+            var help = subtitles == 1 ? "1 subtitle" : "\(subtitles) subtitles"
+            if subtitlesInstalledByThemselves { help += ", installed automatically from OpenSubtitles" }
+            badges.append(FeatureBadge(text: "Subtitles", help: help, look: .symbol("captions.bubble"),
+                                       checked: subtitlesInstalledByThemselves))
         }
         return badges
     }

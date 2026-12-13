@@ -36,62 +36,56 @@ private func titlePressTests() {
 // Where the Video window opens, and the size that fits its picture.
 private func videoWindowTests() {
     let screen = CGRect(x: 0, y: 0, width: 2560, height: 1410)
-    let video = CGSize(width: 960, height: 568), least = CGSize(width: 480, height: 298)
+    let video = CGSize(width: 602, height: 404), least = CGSize(width: 480, height: 298)
     func place(_ main: CGRect, on s: CGRect = screen, size: CGSize = video) -> CGRect {
-        VideoWindowGeometry.place(size: size, minimum: least, beside: main, on: s)
+        VideoWindowGeometry.place(size: size, minimum: least, over: main, on: s)
     }
-    let roomy = CGRect(x: 100, y: 500, width: 980, height: 670)
-    let right = place(roomy)
-    check(right == CGRect(x: 1092, y: 602, width: 960, height: 568),
-          "video window: opens to the right of the main window, tops in line, at its own size (\(right))")
-    let atRightEdge = CGRect(x: 1500, y: 500, width: 980, height: 670)
-    let left = place(atRightEdge)
-    check(left == CGRect(x: 528, y: 602, width: 960, height: 568),
-          "video window: with no room on the right it opens on the left (\(left))")
-    // The user's own arrangement on 2026-11-20: 778 points free each side of the main window.
-    let centered = CGRect(x: 790, y: 429, width: 980, height: 670)
-    let smaller = place(centered)
-    check(smaller.minX == 1782 && smaller.width == 778 && smaller.height == 460 && smaller.maxY == centered.maxY
-          && !smaller.intersects(centered) && screen.contains(smaller),
-          "video window: where no side has room for all of it, it is made smaller for the first side with the most, keeping its shape (\(smaller))")
-    let laptop = CGRect(x: 0, y: 0, width: 1440, height: 875)
-    let wide = CGRect(x: 0, y: 400, width: 1440, height: 475)
-    let below = place(wide, on: laptop)
-    check(below.maxY == 388 && below.minX == 0 && below.height == 388 && !below.intersects(wide) && laptop.contains(below),
-          "video window: under a main window as wide as the screen, in the room below it (\(below))")
-    let low = CGRect(x: 0, y: 0, width: 1440, height: 475)
-    let above = place(low, on: laptop)
-    check(above.minY == 487 && !above.intersects(low) && laptop.contains(above),
-          "video window: above a main window at the foot of the screen (\(above))")
-    let full = place(screen)
-    check(full == CGRect(x: 2040, y: 96, width: 504, height: 298),
-          "video window: over a main window that fills the screen, at its smallest in the lower right, clear of the playback bar (\(full))")
+    // The user's own arrangement on 2026-12-12, which they asked for as the first one: main
+    // window 980 by 649 at (1126, 386), Video window 602 by 404 at (1025, 455).
+    let theirs = CGRect(x: 1126, y: 386, width: 980, height: 649)
+    let spot = place(theirs)
+    check(spot == CGRect(x: 1025, y: 455, width: 602, height: 404),
+          "video window: opens over the main window's lower left, 101 points out past its left edge and 69 up from its foot (\(spot))")
+    check(spot.minY > theirs.minY + 60 && spot.maxY < theirs.maxY - 52 && spot.maxX < theirs.maxX - 420,
+          "video window: clear of the playback bar and the toolbar, and of the details panel")
+    let atLeftEdge = CGRect(x: 0, y: 300, width: 980, height: 746)
+    let kept = place(atLeftEdge)
+    check(kept.minX == 0 && kept.minY == 369 && kept.size == video,
+          "video window: by a main window at the screen's left edge it stays on the screen (\(kept))")
     let hanging = CGRect(x: -400, y: -200, width: 980, height: 670)
-    let kept = place(hanging)
-    check(screen.contains(kept) && !kept.intersects(hanging),
-          "video window: beside a main window that hangs off the screen it still opens on the screen (\(kept))")
-    for main in [roomy, atRightEdge, centered] {
-        let spot = place(main)
-        check(spot == place(main, size: spot.size) || place(main, size: spot.size).size == spot.size,
-              "video window: placing it twice leaves it where the first put it (\(spot))")
-    }
-    // (2026-12-04) A window halved for casting (400 wide) is under this Mac's smallest frame:
-    // every side was refused and it went over the main window's corner, room beside it or not.
+    let onScreen = place(hanging)
+    check(screen.contains(onScreen) && onScreen.size == video,
+          "video window: by a main window hanging off the screen it still opens on the screen (\(onScreen))")
+    let tiny = CGRect(x: 0, y: 0, width: 520, height: 340)
+    let shrunk = place(CGRect(x: 0, y: 0, width: 520, height: 340), on: tiny)
+    check(shrunk.width <= 520 && shrunk.height <= 340 && shrunk.width >= least.width - 1 && tiny.contains(shrunk)
+          && abs(shrunk.width / shrunk.height - video.width / video.height) < 0.01,
+          "video window: on a screen too small for it, smaller and the same shape (\(shrunk))")
+    check(place(theirs, size: spot.size) == spot, "video window: placing it twice leaves it where the first put it")
+    // (2026-12-04) A window halved for casting is placed the same way at its own size.
     let castingSize = CGSize(width: 400, height: 283)
-    let halved = place(roomy, size: castingSize)
-    check(halved == CGRect(x: 1092, y: 887, width: 400, height: 283) && !halved.intersects(roomy),
-          "video window: one smaller than the minimum (halved for casting) opens beside the main window at its own size (\(halved))")
-    // Room for 348 beside a tall main window: made smaller down to the casting minimum, not
-    // put over the main window.
     let castingLeast = CGSize(width: VideoWindowGeometry.castingPictureMinimum.width,
                               height: VideoWindowGeometry.castingPictureMinimum.height + 58)
-    let tall = CGRect(x: 360, y: 100, width: 1840, height: 1300)
-    let squeezed = VideoWindowGeometry.place(size: castingSize, minimum: castingLeast, beside: tall, on: screen)
-    check(squeezed.width == 348 && !squeezed.intersects(tall) && screen.contains(squeezed),
-          "video window: while casting it is made smaller to fit beside the main window, down to the casting minimum (\(squeezed))")
+    let halved = VideoWindowGeometry.place(size: castingSize, minimum: castingLeast, over: theirs, on: screen)
+    check(halved == CGRect(x: 1025, y: 455, width: 400, height: 283),
+          "video window: one halved for casting opens in the same place at its own size (\(halved))")
     check(VideoWindowGeometry.castingPictureMinimum.width <= 400 && VideoWindowGeometry.castingPictureMinimum.height <= 225
           && VideoWindowGeometry.pictureMinimum == CGSize(width: 480, height: 270),
           "video window: the window halved for casting (at least 400 by 225) is never under the casting minimum")
+
+    // (2026-12-12) A main window too short for a film's Play button grows once, keeping its top.
+    let grown = VideoWindowGeometry.grown(theirs, toHeight: 680, on: screen)
+    check(grown == CGRect(x: 1126, y: 355, width: 980, height: 680),
+          "main window: 649 high grows to 680, its top edge where it was (\(grown))")
+    check(VideoWindowGeometry.grown(CGRect(x: 0, y: 100, width: 980, height: 746), toHeight: 680, on: screen) == CGRect(x: 0, y: 100, width: 980, height: 746),
+          "main window: one already tall enough is left as it is")
+    let nearFoot = VideoWindowGeometry.grown(CGRect(x: 0, y: 10, width: 980, height: 600), toHeight: 680, on: screen)
+    check(nearFoot.minY == 0 && nearFoot.height == 680,
+          "main window: at the foot of the screen it grows up instead (\(nearFoot))")
+    let small = CGRect(x: 0, y: 0, width: 1280, height: 640)
+    let capped = VideoWindowGeometry.grown(CGRect(x: 0, y: 40, width: 980, height: 560), toHeight: 680, on: small)
+    check(capped.height == 640 && small.contains(capped),
+          "main window: never taller than the screen (\(capped))")
 
     // (2026-12-04) A place chosen by hand is given up when it is off the screens or mostly so.
     let second = CGRect(x: 2560, y: 0, width: 1920, height: 1080)

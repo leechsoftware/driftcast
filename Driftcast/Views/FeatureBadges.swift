@@ -60,6 +60,18 @@ private struct FeatureBadgeView: View {
             .fixedSize()
         case .symbol(let name):
             Image(systemName: name).font(.system(size: 16, weight: .regular))
+                .overlay(alignment: .bottomTrailing) {
+                    if badge.checked {
+                        // Installed by themselves: a green checkmark at the lower right, on a
+                        // ring of the panel's own color so it stands clear of the bubble.
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .symbolRenderingMode(.palette)
+                            .foregroundStyle(.white, .green)
+                            .background(Circle().fill(.background).padding(-1.5))
+                            .offset(x: 4, y: 3)
+                    }
+                }
         }
     }
 

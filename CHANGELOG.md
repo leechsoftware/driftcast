@@ -7,8 +7,8 @@ earlier versions are on the [releases page](https://github.com/leechsoftware/dri
 
 ### New
 
-- **A Play button** in the details panel starts or resumes the video.
-- **Icons under a video's title** in the details panel show what its file holds. Hover over one for details, such as "4K Ultra HD, 3840 × 2160".
+- **A Play button** in the details panel starts or resumes the video. A film has it under the genres; an episode, above the show's poster.
+- **Icons under the Play button** show what the video's file holds. Hover over one for details, such as "4K Ultra HD, 3840 × 2160".
   - **TV-MA, R, PG-13:** the age rating, in a gray box.
   - **4K, HD or SD:** the picture's size.
   - **HDR10, HLG or Dolby Vision:** high dynamic range.
@@ -16,11 +16,14 @@ earlier versions are on the [releases page](https://github.com/leechsoftware/dri
   - **Dolby TrueHD, Dolby Digital Plus, Dolby Digital, DTS-HD Master Audio or DTS:** the best sound in the file.
   - **5.1 or 7.1:** surround sound.
   - **AD:** an audio description track for blind and low-vision viewers.
-  - **Speech bubble:** subtitles, in the file or beside it.
+  - **Speech bubble:** subtitles, in the file or beside it, with a green checkmark when they were installed automatically.
 - **The video window's title** names the episode and the picture's quality: "The Sopranos S4 E7 · Denial, Anger, Acceptance · 1080p".
 
 ### Changed
 
+- **Ratings** sit under the icons.
+- **The video window** first opens over the lower left of the main window, above the playback bar.
+- **The main window** opens tall enough to show a film's Play button.
 - **Time left** in the list reads "22m, 14s left".
 - **Episode names** in the list are larger and bold.
 

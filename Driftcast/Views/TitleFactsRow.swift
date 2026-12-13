@@ -1,16 +1,14 @@
 import SwiftUI
 
 /// Under a video's title in the details panel: the year, length and network on one line,
-/// the genres on the next and, for an episode, its air date on a third, with the ratings
-/// beside them at the right edge (the user's request, 2026-11-22; they had a row of their own
-/// under the captions line). The year leads the first line in black, the rest being gray.
+/// the genres on the next and, for an episode, its air date on a third. The year leads the
+/// first line in black, the rest being gray (the user's request, 2026-11-22).
 ///
 /// The genres keep to one line: a list too long for the room is cut short with "…" (the
-/// user's call the same day; it wrapped, or pushed the ratings down). So the ratings stay
-/// beside the text as long as the first line and the air date fit next to them. When those
-/// don't (a film's IMDb, Rotten Tomatoes and Metacritic), the ratings go under the text,
-/// centered, with an empty line between (the user's placing; they were hard under the
-/// genres, at the right).
+/// user's call the same day; it wrapped). The ratings were beside these lines at the right
+/// edge, or under them, centered, when they didn't fit (2026-11-22). After 1.1.8 they are a
+/// row of their own (`RatingBadges`; the user's placing, 2026-12-12: Play under the genres,
+/// the marks under it, the ratings under those).
 struct TitleFactsRow: View {
     /// "2008", or nil.
     let year: String?
@@ -18,43 +16,21 @@ struct TitleFactsRow: View {
     let facts: String?
     /// "Drama, Crime, Thriller", or nil.
     let genres: String?
-    let ratings: [MovieDetails.Rating]
     /// An episode's air date, "2002-11-03": a third line, "Aired 2002-11-03", under the genres
     /// (the user's placing, 2026-11-22; it was a row of its own further down).
     var aired: String? = nil
 
     var body: some View {
-        if ratings.isEmpty {
-            text(firstLineWraps: true)
-        } else {
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 10) {
-                    text(firstLineWraps: false)
-                    badges
-                }
-                VStack(alignment: .leading, spacing: 20) {
-                    text(firstLineWraps: true)
-                    HStack(spacing: 0) {
-                        Spacer(minLength: 0)
-                        badges
-                        Spacer(minLength: 0)
-                    }
-                }
-            }
-        }
-    }
-
-    private func text(firstLineWraps: Bool) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             if let year {
-                line(Text(year).foregroundColor(.primary) + Text(facts.map { " · " + $0 } ?? "").foregroundColor(.secondary), wraps: firstLineWraps)
+                line(Text(year).foregroundColor(.primary) + Text(facts.map { " · " + $0 } ?? "").foregroundColor(.secondary), wraps: true)
             } else if let facts {
-                line(Text(facts).foregroundColor(.secondary), wraps: firstLineWraps)
+                line(Text(facts).foregroundColor(.secondary), wraps: true)
             }
             if let genres {
                 // One line, cut short with "…". Its ideal width is small on purpose: asked
-                // how wide it would like to be, it would say the whole list, and the ratings
-                // would be judged not to fit beside it.
+                // how wide it would like to be, it would say the whole list (the ratings beside
+                // it were judged by that until 1.1.8).
                 Text(genres)
                     .font(.callout)
                     .foregroundColor(.secondary)
@@ -76,8 +52,14 @@ struct TitleFactsRow: View {
             shown.lineLimit(1).fixedSize()
         }
     }
+}
 
-    private var badges: some View {
+/// A video's review scores, each in a gray box: "8.3/10" over "IMDb", "88%" over "Rotten
+/// Tomatoes". A row of their own in the details panel after 1.1.8, under Play and the marks.
+struct RatingBadges: View {
+    let ratings: [MovieDetails.Rating]
+
+    var body: some View {
         HStack(spacing: 10) {
             ForEach(ratings, id: \.source) { rating in
                 VStack(spacing: 1) {
@@ -87,6 +69,7 @@ struct TitleFactsRow: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
+                .accessibilityElement(children: .combine)
             }
         }
         .fixedSize()

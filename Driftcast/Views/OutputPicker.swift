@@ -286,7 +286,7 @@ struct VideoWindow: View {
             keepBarVisible()
             picture.watch(shownPlayer)
             DispatchQueue.main.async {
-                VideoWindowOrder.placeBeside(pictureMinimum: pictureMinimum)
+                VideoWindowOrder.placeOnOpening(pictureMinimum: pictureMinimum)
                 VideoWindowOrder.raise()
             }
             fitPicture()

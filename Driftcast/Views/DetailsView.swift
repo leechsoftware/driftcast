@@ -122,8 +122,15 @@ struct DetailsView: View {
                             VStack(alignment: .leading, spacing: 14) {
                                 artwork
                                 heading(item)
-                                featureBadges
-                                playButton(item)
+                                // A film: Play under the genres, the marks under it and the ratings
+                                // under those (the user's placing, 2026-12-12; for an hour the
+                                // ratings came before the marks). An episode has Play and the marks
+                                // in its heading, above the show's poster (`playAboveFacts`).
+                                if !playAboveFacts {
+                                    playButton(item)
+                                    featureBadges
+                                }
+                                ratingsRow
                                 if !hideNotices { captionsLine(proxy) }
                                 if let found = details {
                                     // Wikipedia's words, once they are in (`leads`).
@@ -443,17 +450,26 @@ struct DetailsView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            if playAboveFacts {
+                // An episode's Play and marks under its name, above the show's poster and the
+                // year and genres (the user's placing, 2026-12-12).
+                VStack(alignment: .leading, spacing: 14) {
+                    playButton(item)
+                    featureBadges
+                }
+                .padding(.top, 14)
+            }
             let year = details?.year.map(String.init) ?? parsed?.year.map(String.init)
             let line = [
                 details?.runtimeText ?? info.flatMap { $0.duration > 0 ? formatTime($0.duration) : nil },
                 // (The age rating is a gray box in the marks under this, `featureBadges`.)
                 details?.network,
             ].compactMap { $0 }
-            // The year (in black), length and genres, with the ratings at the right edge beside them.
+            // The year (in black), length and genres; the ratings are a row of their own under Play.
             let genres = details.flatMap { $0.genres.isEmpty ? nil : $0.genres.joined(separator: ", ") }
             // An episode's air date is the line under the genres (it was under the cast).
             let aired = details.flatMap { $0.isEpisode ? $0.airDate : nil }
-            let hasFacts = year != nil || !line.isEmpty || genres != nil || aired != nil || details?.ratings.isEmpty == false
+            let hasFacts = year != nil || !line.isEmpty || genres != nil || aired != nil
             // With an episode's picture at the top, the show's poster is here, small, under
             // the episode's name and beside the year and genres (the user's placing).
             HStack(alignment: .top, spacing: 10) {
@@ -468,7 +484,7 @@ struct DetailsView: View {
                 }
                 if hasFacts {
                     TitleFactsRow(year: year, facts: line.isEmpty ? nil : line.joined(separator: " · "), genres: genres,
-                                  ratings: details?.ratings ?? [], aired: aired)
+                                  aired: aired)
                         // Beside the poster, an empty line above the year (the user's
                         // request, 2026-11-22): flush with the poster's top it sat too high.
                         .padding(.top, posterBesideTitle ? 20 : 0)
@@ -544,13 +560,28 @@ struct DetailsView: View {
             .font(.caption)
     }
 
+    /// An episode's Play button and marks go under its name, above the show's poster and the
+    /// facts beside it; a film's go under the genres. Until the details come in, an episode is
+    /// laid out as a film.
+    private var playAboveFacts: Bool { details?.isEpisode == true }
+
+    /// The review scores, a row of their own under the Play button and the marks (`RatingBadges`;
+    /// until after 1.1.8 they were beside the year and genres, or under them).
+    @ViewBuilder private var ratingsRow: some View {
+        if let ratings = details?.ratings, !ratings.isEmpty { RatingBadges(ratings: ratings) }
+    }
+
     /// Marks under the title, drawn like Netflix's (`FeatureBadgeRow`): the age rating in a
     /// gray box (it was in the line under the title, "1h 0m · TV-MA · AMC", until 2026-12-12),
     /// then what the file holds, "4K", "Dolby Vision", "5.1"... (`FeatureBadge`). The captions
     /// mark is left out with "I don't care about subtitles" on, as the captions line is.
     @ViewBuilder private var featureBadges: some View {
         let rating = details?.certificate.flatMap { $0.isEmpty ? nil : FeatureBadge(text: $0, help: "Rated \($0)", look: .filled) }
-        let badges = [rating].compactMap { $0 } + (info?.featureBadges(subtitles: hideNotices ? 0 : captionChoices.count) ?? [])
+        // The captions mark gets a green checkmark for subtitles that installed themselves, as
+        // the "Installed automatically" pill on the captions line says.
+        let byThemselves = downloadedSubtitle.map { online.installedByItself($0) } ?? false
+        let badges = [rating].compactMap { $0 }
+            + (info?.featureBadges(subtitles: hideNotices ? 0 : captionChoices.count, subtitlesInstalledByThemselves: byThemselves) ?? [])
         if !badges.isEmpty { FeatureBadgeRow(badges: badges) }
     }
 

@@ -6,66 +6,44 @@ import Foundation
 enum VideoWindowGeometry {
     /// The smallest picture the window shows: playing on this Mac, and while casting, when it
     /// holds a silent copy of the picture over the casting controls. The window's own minimum
-    /// (`keepBarVisible`) and where it opens (`VideoWindowOrder.placeBeside`) both go by these.
+    /// (`keepBarVisible`) and where it opens (`VideoWindowOrder.placeOnOpening`) both go by these.
     static let pictureMinimum = CGSize(width: 480, height: 270)
     static let castingPictureMinimum = CGSize(width: 320, height: 140)
 
-    /// Where a Video window of `size` opens so that the main window stays in view: beside it
-    /// on the right, else on the left, else below, else above, its top (or left) edge in line
-    /// with the main window's. Where no side has room for it as it is, it is made smaller,
-    /// keeping its shape and not under `minimum`, for the side that leaves it largest. With no
-    /// room on any side even so (a main window that fills the screen), it goes over the main
-    /// window's lower right corner at its smallest, clear of the playback bar.
-    /// A window already smaller than `minimum` (halved while casting) is placed at its own
-    /// size where there is room for it: refused on every side for being under the minimum, it
-    /// went over the main window's corner though there was room beside it (2026-12-04).
-    /// Rectangles are the screen's, y upwards; `screen` is the part free of menu bar and Dock.
-    static func place(size: CGSize, minimum: CGSize, beside main: CGRect, on screen: CGRect,
-                      gap: CGFloat = 12) -> CGRect {
-        let minimum = CGSize(width: min(minimum.width, size.width), height: min(minimum.height, size.height))
-        enum Side: CaseIterable { case right, left, below, above }
-        func room(_ side: Side) -> CGSize {
-            switch side {
-            case .right: return CGSize(width: screen.maxX - main.maxX - gap, height: screen.height)
-            case .left: return CGSize(width: main.minX - gap - screen.minX, height: screen.height)
-            case .below: return CGSize(width: screen.width, height: main.minY - gap - screen.minY)
-            case .above: return CGSize(width: screen.width, height: screen.maxY - main.maxY - gap)
-            }
-        }
+    /// Where a Video window the person hasn't placed opens, from the user's screenshot of their
+    /// own arrangement (2026-12-12): over the main window's lower left, sticking out `overhang`
+    /// points past its left edge, its bottom `aboveBottom` points up from the main window's,
+    /// just above the playback bar's timeline. It covers the start of the list and the foot of
+    /// the sidebar, and leaves the details panel, the playback bar and the toolbar in view.
+    /// From 2026-11-20 it opened beside the main window instead (right, left, below or above,
+    /// made smaller to fit). At its own size unless the screen itself is too small for it, then
+    /// smaller, keeping its shape and not under `minimum`; always on the screen. Rectangles are
+    /// the screen's, y upwards; `screen` is the part free of menu bar and Dock.
+    static func place(size: CGSize, minimum: CGSize, over main: CGRect, on screen: CGRect,
+                      overhang: CGFloat = 101, aboveBottom: CGFloat = 69) -> CGRect {
         guard size.width > 0, size.height > 0 else { return CGRect(origin: main.origin, size: size) }
-        var best: (side: Side, scale: CGFloat)?
-        for side in Side.allCases {
-            let free = room(side)
-            guard free.width > 0, free.height > 0 else { continue }
-            let scale = min(1, free.width / size.width, free.height / size.height)
-            guard size.width * scale >= minimum.width - 0.5, size.height * scale >= minimum.height - 0.5 else { continue }
-            // The first side with room for all of it; failing that, the one with the most.
-            if scale > (best?.scale ?? 0) + 0.001 { best = (side, scale) }
-            if scale >= 1 { break }
-        }
-        func onScreen(_ rect: CGRect) -> CGRect {
-            var rect = rect
-            rect.origin.x = max(screen.minX, min(rect.minX, screen.maxX - rect.width))
-            rect.origin.y = max(screen.minY, min(rect.minY, screen.maxY - rect.height))
-            return rect
-        }
-        guard let best else {
-            // No side has the room. As small as it goes, in the corner that covers least: the
-            // end of the list, above the playback bar (about 80 points high).
-            let scale = min(1, max(minimum.width / size.width, minimum.height / size.height))
-            let small = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
-            return onScreen(CGRect(x: main.maxX - 16 - small.width, y: main.minY + 96, width: small.width, height: small.height))
-        }
-        let fitted = CGSize(width: (size.width * best.scale).rounded(.down), height: (size.height * best.scale).rounded(.down))
-        let origin: CGPoint
-        switch best.side {
-        case .right: origin = CGPoint(x: main.maxX + gap, y: main.maxY - fitted.height)
-        case .left: origin = CGPoint(x: main.minX - gap - fitted.width, y: main.maxY - fitted.height)
-        case .below: origin = CGPoint(x: main.minX, y: main.minY - gap - fitted.height)
-        case .above: origin = CGPoint(x: main.minX, y: main.maxY + gap)
-        }
-        // A main window that hangs off the screen's edge would take the Video window with it.
-        return onScreen(CGRect(origin: origin, size: fitted))
+        let least = CGSize(width: min(minimum.width, size.width), height: min(minimum.height, size.height))
+        let fits = min(1, screen.width / size.width, screen.height / size.height)
+        let scale = max(fits, least.width / size.width, least.height / size.height)
+        let fitted = CGSize(width: (size.width * scale).rounded(.down), height: (size.height * scale).rounded(.down))
+        var frame = CGRect(x: main.minX - overhang, y: main.minY + aboveBottom, width: fitted.width, height: fitted.height)
+        // A main window near the screen's edge (or hanging off it) would take it off the screen.
+        frame.origin.x = max(screen.minX, min(frame.minX, screen.maxX - frame.width))
+        frame.origin.y = max(screen.minY, min(frame.minY, screen.maxY - frame.height))
+        return frame
+    }
+
+    /// The main window grown to `height`, keeping its top edge, once, for a window kept from an
+    /// earlier version too short to show a film's Play button under its poster (the user's
+    /// request, 2026-12-12). Never taller than the screen, and moved up onto it when growing
+    /// down would take its foot off it. A window already that tall is left as it is.
+    static func grown(_ frame: CGRect, toHeight height: CGFloat, on screen: CGRect) -> CGRect {
+        guard frame.height < height - 0.5 else { return frame }
+        let wanted = min(height, screen.height)
+        guard wanted > frame.height + 0.5 else { return frame }
+        var grown = CGRect(x: frame.minX, y: frame.maxY - wanted, width: frame.width, height: wanted)
+        if grown.minY < screen.minY { grown.origin.y = screen.minY }
+        return grown
     }
 
     /// Whether a window at `frame` is off every screen, or more than half of it is (a display

@@ -115,21 +115,22 @@ enum VideoWindowOrder {
     // MARK: Where the window opens
 
     /// Set once the person has dragged the Video window somewhere. From then on it opens
-    /// where they left it (macOS keeps a window's place) and is not put beside the main one,
-    /// until that place is off the screens (`placeBeside`).
+    /// where they left it (macOS keeps a window's place) and is not placed over the main one,
+    /// until that place is off the screens (`placeOnOpening`).
     static let placedByHandKey = "videoWindowPlacedByHand"
 
-    /// A Video window that has just opened is put beside the main window. Always in front as
-    /// it now is, a Video window opened over the main one hid the list of videos behind the
-    /// picture (the user's report, 2026-11-20, and their choice: in front, opened beside).
-    /// Left where it is once the person has placed it themselves, and when either window is
-    /// in full screen or the main one is out of sight. `pictureMinimum` is the smallest picture
-    /// the window shows now: on this Mac, or while casting (`VideoWindowGeometry`).
-    static func placeBeside(pictureMinimum: CGSize) {
+    /// A Video window that has just opened goes over the main window's lower left, sticking
+    /// out past its left edge, above the playback bar (`VideoWindowGeometry.place(over:)`): the
+    /// user's own arrangement, which they asked for as the first one (2026-12-12). From
+    /// 2026-11-20 it was put beside the main window, after one opened over the middle of it hid
+    /// the list. Left where it is once the person has placed it themselves, and when either
+    /// window is in full screen or the main one is out of sight. `pictureMinimum` is the
+    /// smallest picture the window shows now: on this Mac, or while casting.
+    static func placeOnOpening(pictureMinimum: CGSize) {
         let defaults = UserDefaults.standard
         // A place the person chose that is now off the screens, or more than half off (a
-        // display since unplugged), is given up, and the window opens beside the main one
-        // again. Until 2026-12-04 one drag meant it never did again.
+        // display since unplugged), is given up, and the window opens over the main one's
+        // lower left again. Until 2026-12-04 one drag meant it never did again.
         if defaults.bool(forKey: placedByHandKey), let video = window("video"),
            VideoWindowGeometry.isMostlyOffScreen(video.frame, screens: NSScreen.screens.map(\.frame)) {
             defaults.removeObject(forKey: placedByHandKey)
@@ -142,11 +143,10 @@ enum VideoWindowOrder {
         // The smallest frame the window can have: what its picture and the bar under it need,
         // title bar included (`keepBarVisible` keeps it so), and never under the picture's own
         // minimum. That was this Mac's 480 by 270 even while casting, when the window is halved
-        // (as narrow as 400) and has a smaller minimum: every side was refused, and it opened
-        // over the main window (2026-12-04).
+        // (as narrow as 400) and has a smaller minimum (2026-12-04).
         let least = video.frameRect(forContentRect: NSRect(origin: .zero, size: video.contentMinSize)).size
         let minimum = NSSize(width: max(least.width, pictureMinimum.width), height: max(least.height, pictureMinimum.height))
-        let frame = VideoWindowGeometry.place(size: video.frame.size, minimum: minimum, beside: main.frame, on: screen)
+        let frame = VideoWindowGeometry.place(size: video.frame.size, minimum: minimum, over: main.frame, on: screen)
         if frame != video.frame { video.setFrame(frame, display: true) }
     }
 }

@@ -40,7 +40,8 @@ struct DriftcastApp: App {
         // The first time only (macOS remembers the size after that). Tall enough that the
         // details panel shows an episode's screenshot, the show's poster and the title lines
         // under it without scrolling: the size the user's own window was at when they asked
-        // for it as the default (2026-11-21; 670 high before the screenshot went on top).
+        // for it as the default (2026-11-21; 670 high before the screenshot went on top). A
+        // film's Play button under its poster needs 680 (`ContentView.tallEnoughForPlay`).
         .defaultSize(width: 980, height: 746)
         .commands {
             AboutCommands()
@@ -64,7 +65,10 @@ struct DriftcastApp: App {
                 .environmentObject(discovery)   // for the cast button's list of TVs
         }
         .handlesExternalEvents(matching: [])
-        .defaultSize(width: 960, height: 540)
+        // The first time only: 602 wide, a 16:9 picture over the captions bar, the size of the
+        // user's own Video window when they asked for it as the first one (2026-12-12; it was
+        // 960 by 540). It takes the video's shape when the picture comes.
+        .defaultSize(width: 602, height: 376)
 
         Settings {
             SettingsView()

@@ -9,8 +9,9 @@ your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so nearly any file plays on nearly
 any device without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.8 (build 25), released on 12 December 2026; what changed
-in it is marked "(new in 1.1.8)" or "since 1.1.8". 1.1.7 was released on 7 December 2026 and
+This document describes version 1.1.8 (build 26): 1.1.8 was released on 12 December 2026 and
+published again the same evening, under the same number, with what is marked "since 1.1.8
+build 26"; what changed in it is marked "(new in 1.1.8)" or "since 1.1.8". 1.1.7 was released on 7 December 2026 and
 published again the next day, under the same number, with what is marked "since 1.1.7 build
 24" below. It is written from the source code, so every statement below corresponds to something the code
 does. Where a feature has not been tried on real hardware, it says so. What changed in
@@ -63,9 +64,18 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   another desktop is left where it is. It is still an ordinary window: it doesn't float
   over other apps, and can be dragged anywhere by its own title bar. Since 4 December 2026 a
   place it was dragged to is given up once the window is mostly off the screens (more than
-  half, as on a display since unplugged), and it opens beside the main window again; and the
-  half-size window opened while casting goes beside the main window too, where it used to
-  open over it (it was held to this Mac's 480 by 270 minimum, which no side had room for).
+  half, as on a display since unplugged), and it opens in its first place again; and the
+  half-size window opened while casting goes there too, at its own size.
+- **Where the video window first opens** (since 1.1.8 build 26; the user's own arrangement,
+  sent as a screenshot and asked for as the first one, 2026-12-12): over the main window's
+  lower left, sticking out 101 points past its left edge, its foot 69 points up from the main
+  window's, just above the playback bar's timeline (`VideoWindowGeometry.place(over:)`). It
+  covers the start of the list and the foot of the sidebar and leaves the details panel, the
+  playback bar and the toolbar in view. The first time it is 602 points wide with a 16:9
+  picture (it was 960 by 540), then takes the video's shape. From 2026-11-20 until then it
+  opened beside the main window (right, left, below or above, made smaller to fit), after one
+  opened over the middle of it had hidden the list. Once the person drags it somewhere it
+  opens there instead, as before.
 - Finds Chromecasts automatically by Bonjour, tells screens from speakers by the device's own
   capability flags, and reconnects after a Wi-Fi dropout (three attempts over about twelve
   seconds), resuming where it was. When five seconds of searching find none, the list says
@@ -175,11 +185,13 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   - a slanted "AD" with sound waves when a track is flagged for the visually impaired or named
     "Audio Description", "Descriptive" or "Described Video" (`MediaInfo.Audio.isDescription`);
   - a captions bubble when the video has subtitles to choose from, in the file or beside it
-    (not with "I don't care about subtitles" on).
+    (not with "I don't care about subtitles" on), with a small green checkmark at its lower
+    right when the video's OpenSubtitles file was installed by itself (since 1.1.8 build 26;
+    the same record as the "Installed automatically" pill, `FeatureBadge.checked`).
 
   The marks say what the file holds, not what a device is sent: a 4K HDR10 film converted
   for an older TV is still marked 4K and HDR10. They go on to a second line when the panel is
-  too narrow. No Dolby or Netflix logos are used, only words and SF Symbols. Under the marks
+  too narrow. No Dolby or Netflix logos are used, only words and SF Symbols. Above the marks
   is a full-width rounded Play button (`PlayPillButton`): white with black words in Dark Mode,
   as on the user's screenshot, and black with white words in Light Mode, where white would
   vanish (the user left the color to Claude). It says Play, or Resume for a video started
@@ -188,6 +200,14 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   the first playlist that has it, and is grayed out for a file that can't be read. Until then
   the panel had no Play, at the user's earlier word. Seen in pictures drawn off screen in both
   appearances; not yet looked at by Claude in the running app.
+
+  The order (since 1.1.8 build 26, the user's placing over the same evening): for a film, the
+  title, the year, length and network, the genres, then Play, the marks, and the review scores
+  as a row of their own (`RatingBadges`; until then they sat beside the year and genres, or
+  centered under them when they didn't fit, and in build 25 the marks came above Play). For
+  an episode, Play and the marks come right under the episode's name, above the show's small
+  poster and the facts beside it, with the review scores after those (`playAboveFacts`);
+  until its details come in, an episode is laid out as a film.
 - A **details panel** beside the playlist (toolbar button, ⌥⌘I, or View > Show Details, which reads Hide Details while it is open) shows
   the selected or playing video's poster, title, year, running time, age rating, network,
   genres, ratings, director, writers, cast and plot; for an episode, the show's details plus
@@ -238,7 +258,11 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   poster takes the top again. The main window opens 980 by 746
   points the first time (670 high in 1.1.2, 620 before), so that the panel shows an
   episode's still, the show's poster and the title lines under it without scrolling; after
-  that macOS remembers the size. With the panel shown the window can't be narrower than 960
+  that macOS remembers the size. Since 1.1.8 build 26 a window kept from before that is
+  shorter than 680 points, too short to show a film's Play button under its poster clear of
+  the panel's scroll arrow, grows to 680 once, keeping its top edge, as far as the screen
+  allows (the user's request, 2026-12-12; theirs was 649 high). Made shorter by hand after
+  that, it stays so. With the panel shown the window can't be narrower than 960
   points (820 without it; 1050 while the panel is at its wider size for a video's own
   picture, since 1.1.7), and a narrower one is widened when the panel is shown, at launch
   included (since 4 December 2026; at 820 a video's name had about 50 points). The
@@ -1471,7 +1495,7 @@ local-network permission.
 - **Left from that review:** nothing on its list. What stays untried is said above and
   under each feature: AirPlay and every Chromecast path on real devices, and the drop
   between rows by hand.
-- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 810 on 4 December 2026, after the fixes from a review of the whole source; 841 in 1.1.7; 938 in 1.1.7 build 24; 949 in 1.1.8; 679 in 1.1.4, the new ones on the built-in key's file,
+- **What was added for 1.1.3** (20 November 2026). The logic harness (659 checks then; 810 on 4 December 2026, after the fixes from a review of the whole source; 841 in 1.1.7; 938 in 1.1.7 build 24; 949 in 1.1.8 (builds 25 and 26); 679 in 1.1.4, the new ones on the built-in key's file,
   subtitle closeness and order, the search's notice and the lookup's offers and cache) covers the
   names, the orders, the time left, playlists and their saved files, missing videos, where
   later episodes go, the updater, the subtitle readers and the Chromecast messages. The rest
@@ -1482,7 +1506,7 @@ local-network permission.
     off the title, open no text box.
   - ⌘ with an arrow in the title box; the arrow keys after Return; Space starting the
     selected video with nothing playing.
-  - The video window opening beside the main window in the video's shape, staying in front
+  - The video window opening beside the main window in the video's shape (over its lower left since 1.1.8 build 26, not yet tried that way on screen), staying in front
     after a click on the main window, keeping its shape when resized, and coming back where
     it was.
   - Files dragged in from another program onto a row of the list, onto the empty part of

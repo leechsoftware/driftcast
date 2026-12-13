@@ -394,6 +394,14 @@ import Foundation
               && dvLook.first { $0.text == "Dolby Atmos" }?.look == .stacked(top: "Dolby", bottom: "Atmos", icon: .spatial)
               && dvLook.first { $0.text == "4K" }?.look == .boxed && dvLook.first { $0.text == "Dolby Vision" }?.help == "Dolby Vision high dynamic range, profile 8",
               "Dolby Vision and Atmos are a bold word over a small one, Atmos with the spatial sound icon; 4K is boxed")
+        let subtitleMark = { (auto: Bool) in
+            MediaInfo(duration: 60, formatName: "matroska", bitRate: nil, video: picture(1920, 1080), audio: [], subtitles: [])
+                .featureBadges(subtitles: 2, subtitlesInstalledByThemselves: auto).first { $0.text == "Subtitles" }
+        }
+        check(subtitleMark(true)?.checked == true && subtitleMark(true)?.help == "2 subtitles, installed automatically from OpenSubtitles"
+              && subtitleMark(false)?.checked == false && subtitleMark(false)?.help == "2 subtitles"
+              && dvLook.allSatisfy { !$0.checked },
+              "the captions mark has a green checkmark when subtitles installed themselves, and only then")
         check(TimeLeft.spelled(22 * 60 + 14) + " left" == "22m, 14s left" && TimeLeft.spelled(3909) == "1h, 5m, 9s",
               "the list's time left is spelled out: 22m, 14s left")
     }

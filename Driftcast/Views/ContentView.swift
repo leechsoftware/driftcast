@@ -90,6 +90,7 @@ struct ContentView: View {
             library.undoManager = undoManager
             // The panel is open at every launch; the window kept from last time may be narrower.
             if showDetails { DispatchQueue.main.async { widenForDetails() } }
+            DispatchQueue.main.async { growForPlayOnce() }
         }
         .onChange(of: undoManager) { library.undoManager = $0 }
         // Undo and Redo of a video's name: the playback bar, the Video window's title, Now
@@ -167,6 +168,25 @@ struct ContentView: View {
         let earlier = grownForFrame.flatMap { Self.same($0.frame, before) ? $0 : nil }
         grownForFrame = (min(Self.detailsWidthForFrame - Self.detailsWidth, (earlier?.by ?? 0) + gained),
                          (earlier?.shifted ?? 0) + max(0, before.minX - window.frame.minX), window.frame)
+    }
+
+    /// The least height of the main window that shows a film's Play button under its poster
+    /// in the details panel, clear of the panel's scroll arrow (the user's request,
+    /// 2026-12-12). A new window opens taller (746, `DriftcastApp`).
+    static let tallEnoughForPlay: CGFloat = 680
+    private static let grownForPlayKey = "mainWindowGrownForPlay"
+
+    /// Once: a main window kept from an earlier version that is too short for a film's Play
+    /// button grows to `tallEnoughForPlay`, keeping its top edge, as far as the screen allows
+    /// (`VideoWindowGeometry.grown`). The user's own was 649 high. Made shorter again by hand,
+    /// it is left so.
+    private func growForPlayOnce() {
+        let defaults = UserDefaults.standard
+        guard !defaults.bool(forKey: Self.grownForPlayKey), let window = resizableWindow,
+              let screen = window.screen?.visibleFrame else { return }
+        defaults.set(true, forKey: Self.grownForPlayKey)
+        let frame = VideoWindowGeometry.grown(window.frame, toHeight: Self.tallEnoughForPlay, on: screen)
+        if !Self.same(frame, window.frame) { window.setFrame(frame, display: true, animate: true) }
     }
 
     private static func same(_ a: NSRect, _ b: NSRect) -> Bool {
