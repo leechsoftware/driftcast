@@ -6,8 +6,8 @@ Free disk image for macOS 13 or later, Apple silicon and Intel. [All releases](h
 
 Driftcast is a free, open-source macOS app from Leech Software that plays the video files on
 your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself. It converts
-only what the device can't play, while the video is playing, so nearly any file plays on nearly
-any device without waiting and without quality loss where none is needed.
+only what the device can't play, while the video is playing, so your files play on any of these
+devices without waiting and without quality loss where none is needed.
 
 This document describes version 1.1.8 (build 26): 1.1.8 was released on 12 December 2026 and
 published again the same evening, under the same number, with what is marked "since 1.1.8
@@ -93,7 +93,7 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   VPN or different networks), with a button to the Network settings.
 
 ### Files and formats
-- Opens nearly anything FFmpeg reads: MKV, MP4, M4V, MOV, AVI, WMV, FLV, WebM, TS, M2TS,
+- Opens anything FFmpeg reads: MKV, MP4, M4V, MOV, AVI, WMV, FLV, WebM, TS, M2TS,
   MTS, MPG, MPEG, VOB, OGV, OGM, 3GP, DivX, ASF, RM, RMVB, F4V, MXF, DV and more, plus audio
   files (MP3, M4A, FLAC, WAV, AAC, OGG, Opus).
 - **Direct play:** a file the device can read as it is (MP4/M4V/MOV for Apple devices,

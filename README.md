@@ -10,8 +10,12 @@
 </p>
 
 <p align="center">
-  <strong>Nearly any video on your Mac, on the biggest screen in the house.</strong><br>
+  <strong>Every video on your Mac, on the biggest screen in the house.</strong><br>
   Chromecast. Apple TV. AirPlay 2 TVs. No waiting, and no conversion it doesn't need.
+</p>
+
+<p align="center">
+  <img src="docs/images/play-on-tv.png" width="334" height="104" alt="Driftcast's Play on menu, set to TV, with the AirPlay button">
 </p>
 
 <p align="center">
@@ -92,7 +96,7 @@ Driftcast replaces all of that with one free app. Drop in an MKV, AVI, WMV, TS o
 <tr>
 <td width="33%" valign="top">
 
-### Plays nearly anything
+### Plays everything
 
 32 video file types, 7 audio file types, and every codec the bundled FFmpeg can decode. Drop a file on the window and press play.
 
