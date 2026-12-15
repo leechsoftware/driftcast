@@ -2,7 +2,7 @@
 
 Last updated: 20 November 2026
 
-Driftcast is a free, open-source Mac app from Leech Software, Inc. It plays the videos on your
+Driftcast is a Mac app from Leech Software, Inc. It plays the videos on your
 Mac on the devices in your home.
 
 **The short version: Leech Software collects nothing.** There is no account, no analytics, no

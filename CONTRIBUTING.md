@@ -1,6 +1,6 @@
 # Contributing to Driftcast
 
-Driftcast is freeware and open source, and changes from the people who use it are encouraged:
+Changes to Driftcast from the people who use it are encouraged:
 bug fixes, support for more devices and formats, new features, better wording.
 
 ## Reporting a problem
@@ -8,7 +8,7 @@ bug fixes, support for more devices and formats, new features, better wording.
 Open an issue and say:
 
 - the Mac (Apple silicon or Intel) and its macOS version,
-- the device you were playing to (model of Chromecast, Apple TV or TV),
+- the device you were playing to (model of Apple TV, Chromecast or TV),
 - what the file is: Media Info… in the right-click menu shows its container, video and sound formats,
 - what happened and what you expected.
 

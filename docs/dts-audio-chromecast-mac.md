@@ -1,6 +1,6 @@
 ---
 title: How to Play DTS Audio on Chromecast from a Mac
-description: Chromecast can't play DTS or TrueHD, which often means a film with no sound. Here's how to fix it from a Mac, without re-encoding the video, using the free app Driftcast.
+description: Chromecast can't play DTS or TrueHD, which often means a film with no sound. Here's how to fix it from a Mac, without re-encoding the video, using Driftcast.
 permalink: /dts-audio-chromecast-mac/
 ---
 
@@ -10,7 +10,7 @@ A film that plays on a Chromecast with a picture but no sound usually has DTS or
 
 Driftcast decides each stream separately. If the picture is playable and the sound isn't, it converts the sound alone and leaves the picture untouched.
 
-1. Install [Driftcast](https://github.com/leechsoftware/driftcast/releases/latest), a free Mac app.
+1. Install [Driftcast](https://github.com/leechsoftware/driftcast/releases/latest), a Mac app.
 2. Drag the film onto the Driftcast window.
 3. Choose your Chromecast and press play.
 

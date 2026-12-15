@@ -1,6 +1,6 @@
 ---
 title: How to Cast 4K HDR Video from a Mac
-description: Send 4K HEVC, HDR10, HLG and Dolby Vision video from a Mac to Apple TV, AirPlay 2 TVs and Chromecast without losing quality, using the free app Driftcast.
+description: Send 4K HEVC, HDR10, HLG and Dolby Vision video from a Mac to Apple TV, AirPlay 2 TVs and Chromecast without losing quality, using Driftcast.
 permalink: /cast-4k-hdr-video-from-mac/
 ---
 
@@ -8,7 +8,7 @@ Mirroring your screen throws away most of what makes a 4K HDR film worth watchin
 
 ## How Driftcast does it
 
-[Driftcast](https://github.com/leechsoftware/driftcast/releases/latest) is a free Mac app that sends the original stream wherever the device supports it, even from an MKV.
+[Driftcast](https://github.com/leechsoftware/driftcast/releases/latest) is a Mac app that sends the original stream wherever the device supports it, even from an MKV.
 
 | Device | Largest picture | HDR |
 |---|---|---|

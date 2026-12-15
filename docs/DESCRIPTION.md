@@ -2,10 +2,12 @@
 
 [![Download the latest version of Driftcast](https://img.shields.io/github/v/release/leechsoftware/driftcast?style=for-the-badge&label=Download&color=F0468F&logo=apple&logoColor=white)](https://github.com/leechsoftware/driftcast/releases/latest)
 
-Free disk image for macOS 13 or later, Apple silicon and Intel. [All releases](https://github.com/leechsoftware/driftcast/releases)
+Disk image for macOS 13 or later, Apple silicon and Intel. [All releases](https://github.com/leechsoftware/driftcast/releases)
 
-Driftcast is a free, open-source macOS app from Leech Software that plays the video files on
-your Mac on a Chromecast, an Apple TV or an AirPlay 2 TV, and on the Mac itself. It converts
+**Free · Open source (GPL-3.0)**
+
+Driftcast is a macOS app from Leech Software that plays the video files on
+your Mac on an Apple TV, a Chromecast or an AirPlay 2 TV, and on the Mac itself. It converts
 only what the device can't play, while the video is playing, so your files play on any of these
 devices without waiting and without quality loss where none is needed.
 
@@ -23,14 +25,14 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
 ## Features
 
 ### Devices
+- Plays to **Apple TV** and **AirPlay 2 TVs** (Samsung, LG, Sony, Roku, Vizio, Hisense and
+  others) through the system AirPlay picker.
 - Plays to **Chromecast** devices of every generation: Chromecast 1st to 3rd generation,
   Chromecast HD, Chromecast Ultra, Chromecast with Google TV, Google TV Streamer, Nest Hub
   and Nest Hub Max, and TVs, soundbars and receivers with Chromecast built in.
 - Plays to **Google speakers and speaker groups** (Chromecast Audio, Google Home, Nest Audio,
   Nest Mini, JBL Link, Bose, Sony and other Cast speakers): the sound track only, listed
   separately as "Speakers (audio only)".
-- Plays to **Apple TV** and **AirPlay 2 TVs** (Samsung, LG, Sony, Roku, Vizio, Hisense and
-  others) through the system AirPlay picker.
 - **The video window's title** (new in 1.1.8; the user's request, 2026-12-12) is the video's
   name as the list shows it, an episode's name once it has been looked up, and the picture's
   quality from the file, its size and HDR (`MediaItem.windowTitle`, `MediaInfo.Video.qualityName`):
@@ -902,10 +904,10 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   next brought forward. Check for Updates shows it at once. One network session serves
   every check (each check made a new one).
 - About window with the version, "by Leech Software" linking to leechsoftware.com, how it
-  works, what it plays, what you need, tips, the freeware statement, copyright, trademarks, and
+  works, what it plays, what you need, tips, the license statement, copyright, trademarks, and
   buttons for the license and acknowledgements.
-- Freeware: no trial, no time limit, no license key, no account, no ads, no analytics.
-- Open source under the GNU General Public License v3; FFmpeg (GPL) and macSubtitleOCR (MIT)
+- No trial, no time limit, no license key, no account, no ads, no analytics.
+- Licensed under the GNU General Public License v3; FFmpeg (GPL) and macSubtitleOCR (MIT)
   are credited in `NOTICE.md`, which is also inside the app.
 - Universal app (Apple silicon and Intel), Developer ID signed and notarized, macOS 13 Ventura
   or later. Nothing to install besides the app: FFmpeg is inside it. If that copy is missing

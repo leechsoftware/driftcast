@@ -1,6 +1,6 @@
 ---
 title: How to Play MKV Files on Apple TV from a Mac
-description: Apple TV can't play MKV files on its own. Here's how to stream them from your Mac with HEVC, HDR and Dolby audio intact, using the free app Driftcast.
+description: Apple TV can't play MKV files on its own. Here's how to cast them from your Mac with HEVC, HDR and Dolby audio intact, using Driftcast.
 permalink: /play-mkv-on-apple-tv-from-mac/
 ---
 
@@ -8,7 +8,7 @@ Apple TV has no built-in support for MKV, and AirPlay won't send one directly. T
 
 ## The quick way
 
-1. Install [Driftcast](https://github.com/leechsoftware/driftcast/releases/latest), a free Mac app.
+1. Install [Driftcast](https://github.com/leechsoftware/driftcast/releases/latest), a Mac app.
 2. Make sure your Mac and Apple TV are on the same network.
 3. Drag the MKV onto the Driftcast window and start it playing.
 4. Choose **Apple TV or AirPlay TV…** from the Output menu, then pick your Apple TV.

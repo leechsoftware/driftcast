@@ -1,6 +1,6 @@
 ---
 title: How to Get Subtitles on Chromecast from a Mac
-description: How to show SRT, ASS and picture subtitles when casting from a Mac to Chromecast, including finding subtitles online, using the free app Driftcast.
+description: How to show SRT, ASS and picture subtitles when casting from a Mac to Chromecast, including finding subtitles online, using Driftcast.
 permalink: /chromecast-subtitles-from-mac/
 ---
 

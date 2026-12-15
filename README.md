@@ -6,12 +6,16 @@
 
 <p align="center">
   <a href="https://github.com/leechsoftware/driftcast/releases/latest"><img alt="Download the latest version of Driftcast" src="https://img.shields.io/github/v/release/leechsoftware/driftcast?style=for-the-badge&label=Download&color=F0468F&logo=apple&logoColor=white" height="42"></a><br>
-  <sub>Free disk image for macOS 13 or later, Apple silicon and Intel &nbsp;·&nbsp; <a href="https://github.com/leechsoftware/driftcast/releases">All releases</a></sub>
+  <sub>Disk image for macOS 13 or later, Apple silicon and Intel &nbsp;·&nbsp; <a href="https://github.com/leechsoftware/driftcast/releases">All releases</a></sub>
+</p>
+
+<p align="center">
+  <strong>Free · Open source (GPL-3.0)</strong>
 </p>
 
 <p align="center">
   <strong>Every video on your Mac, on the biggest screen in the house.</strong><br>
-  Chromecast. Apple TV. AirPlay 2 TVs. No waiting, and no conversion it doesn't need.
+  Apple TV. Chromecast. AirPlay 2 TVs. No waiting, and no conversion it doesn't need.
 </p>
 
 <p align="center">
@@ -78,9 +82,9 @@
 
 ## WHY?
 
-Playing a video from your Mac on the TV shouldn't cost money, need an account, or turn into an evening of fiddling. Yet the apps people end up with all want something: **Beamer** is a paid app with a time-limited trial, **Infuse** needs Infuse Pro before it will cast from a Mac, and **Plex** wants a media server installed and a library built before you can watch a single file. The free routes aren't much kinder: **VLC**'s Chromecast output is famously hit and miss, mirroring your screen or casting a **Chrome tab** re-encodes your whole desktop at whatever quality the Wi-Fi allows, and converting the file first with **HandBrake** means waiting for the conversion before you can press play.
+Playing a video from your Mac on the TV shouldn't cost money, need an account, or turn into an evening of fiddling. Yet the apps people end up with all want something: **Beamer** is a paid app with a time-limited trial, **Infuse** needs Infuse Pro before it will cast from a Mac, and **Plex** wants a media server installed and a library built before you can watch a single file. The other routes aren't much kinder: **VLC**'s Chromecast output is famously hit and miss, mirroring your screen or casting a **Chrome tab** re-encodes your whole desktop at whatever quality the Wi-Fi allows, and converting the file first with **HandBrake** means waiting for the conversion before you can press play.
 
-Driftcast replaces all of that with one free app. Drop in an MKV, AVI, WMV, TS or almost anything else, pick your Chromecast, Apple TV or AirPlay 2 TV, and it works out what the device can play by itself: everything it can handle is passed through untouched, and only the stream it can't play is converted, on the GPU, while you watch. Subtitles arrive as real text, HDR and surround sound stay intact, the TV remote can skip through the real running time, and the poster and plot show up before the film starts. There's no account, no trial, no ads, no telemetry and nothing to install besides the app. It's GPL, so it stays free, and anyone can read every line of it.
+Driftcast replaces all of that with one app. Drop in an MKV, AVI, WMV, TS or almost anything else, pick your Apple TV, Chromecast or AirPlay 2 TV, and it works out what the device can play by itself: everything it can handle is passed through untouched, and only the stream it can't play is converted, on the GPU, while you watch. Subtitles arrive as real text, HDR and surround sound stay intact, the TV remote can skip through the real running time, and the poster and plot show up before the film starts. There's no account, no trial, no ads, no telemetry and nothing to install besides the app. The source is published under the GPL, so anyone can read every line of it.
 
 | | **Driftcast** | Paid casting apps | Screen or tab mirroring | Plex or Jellyfin |
 |---|---|---|---|---|
@@ -133,9 +137,9 @@ HDR10, HLG, Dolby Vision, Dolby Digital Plus and Atmos go through untouched wher
 </td>
 <td width="33%" valign="top">
 
-### Free, and stays free
+### No trial, no ads, no account
 
-No trial, no ads, no account and no tracking. Open source under the GPL, with FFmpeg already inside the app.
+No tracking either. Licensed under the GPL, with FFmpeg already inside the app.
 
 </td>
 </tr>
@@ -156,12 +160,12 @@ No trial, no ads, no account and no tracking. Open source under the GPL, with FF
 
 ## Where it plays
 
+- **Apple TV**
+- **AirPlay 2 TVs** from Samsung, LG, Sony, Roku, Vizio, Hisense and others
 - **Chromecast**, every generation, including Chromecast HD, Ultra, Chromecast with Google TV and Google TV Streamer
 - **Nest Hub and Nest Hub Max**
 - **TVs, soundbars and receivers** with Chromecast built in
 - **Google speakers and speaker groups**, sound only, listed separately: Chromecast Audio, Google Home, Nest Audio, Nest Mini, JBL Link, Bose, Sony and other Cast speakers
-- **Apple TV**
-- **AirPlay 2 TVs** from Samsung, LG, Sony, Roku, Vizio, Hisense and others
 - **This Mac**, in its own resizable window with picture-in-picture and full screen
 
 Each device gets exactly what it can handle:
@@ -303,8 +307,8 @@ flowchart LR
     A --> S["Built-in media server"]
     B --> S
     C --> S
-    S --> T1["Chromecast"]
-    S --> T2["Apple TV and AirPlay 2"]
+    S --> T1["Apple TV and AirPlay 2"]
+    S --> T2["Chromecast"]
     S --> T3["This Mac"]
 ```
 
@@ -320,8 +324,8 @@ flowchart LR
 
 ## Guides
 
-- [How to cast MKV files to Chromecast from a Mac](https://leechsoftware.github.io/driftcast/how-to-cast-mkv-to-chromecast-from-mac/)
 - [How to play MKV files on Apple TV from a Mac](https://leechsoftware.github.io/driftcast/play-mkv-on-apple-tv-from-mac/)
+- [How to cast MKV files to Chromecast from a Mac](https://leechsoftware.github.io/driftcast/how-to-cast-mkv-to-chromecast-from-mac/)
 - [How to send any video from a Mac to a Samsung or LG TV](https://leechsoftware.github.io/driftcast/airplay-video-from-mac-to-samsung-lg-tv/)
 - [How to get subtitles on Chromecast from a Mac](https://leechsoftware.github.io/driftcast/chromecast-subtitles-from-mac/)
 - [How to play DTS audio on Chromecast from a Mac](https://leechsoftware.github.io/driftcast/dts-audio-chromecast-mac/)
@@ -366,6 +370,6 @@ Changes are welcome. See **[CONTRIBUTING.md](CONTRIBUTING.md)**.
 
 Copyright (C) 2026 [Leech Software, Inc.](https://leechsoftware.com)
 
-Driftcast is free software under the **GNU General Public License, version 3 or later**. See [LICENSE](LICENSE). It comes with no warranty.
+Driftcast is licensed under the **GNU General Public License, version 3 or later**. See [LICENSE](LICENSE). It comes with no warranty.
 
-[NOTICE.md](NOTICE.md) lists the software inside the app, including FFmpeg (GPL) and macSubtitleOCR (MIT), where its source code is, and the trademarks mentioned. Chromecast, Google TV, Apple TV, AirPlay, macOS, Dolby and DTS are trademarks of their owners. Driftcast and Leech Software are not affiliated with or endorsed by any of them.
+[NOTICE.md](NOTICE.md) lists the software inside the app, including FFmpeg (GPL) and macSubtitleOCR (MIT), where its source code is, and the trademarks mentioned. Apple TV, Chromecast, Google TV, AirPlay, macOS, Dolby and DTS are trademarks of their owners. Driftcast and Leech Software are not affiliated with or endorsed by any of them.

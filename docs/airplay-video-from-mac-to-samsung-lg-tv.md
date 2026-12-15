@@ -1,6 +1,6 @@
 ---
 title: How to Send Any Video from a Mac to a Samsung or LG TV
-description: Play MKV, AVI and other video files from your Mac on a Samsung, LG, Sony or other AirPlay 2 TV, without mirroring your screen, using the free app Driftcast.
+description: Play MKV, AVI and other video files from your Mac on a Samsung, LG, Sony or other AirPlay 2 TV, without mirroring your screen, using Driftcast.
 permalink: /airplay-video-from-mac-to-samsung-lg-tv/
 ---
 
@@ -8,7 +8,7 @@ Many TVs from Samsung, LG, Sony, Roku, Vizio and Hisense support AirPlay 2, but 
 
 ## The quick way
 
-1. Install [Driftcast](https://github.com/leechsoftware/driftcast/releases/latest), a free Mac app.
+1. Install [Driftcast](https://github.com/leechsoftware/driftcast/releases/latest), a Mac app.
 2. Make sure your Mac and TV are on the same network, and that AirPlay is on in the TV's settings.
 3. Drag your video onto the Driftcast window and start it playing.
 4. Choose **Apple TV or AirPlay TV…** from the Output menu, then pick your TV.

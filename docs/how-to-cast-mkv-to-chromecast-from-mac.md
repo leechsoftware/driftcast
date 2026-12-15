@@ -1,6 +1,6 @@
 ---
 title: How to Cast MKV Files to Chromecast from a Mac
-description: Chromecast doesn't officially play MKV files. Here's how to cast them from a Mac with no conversion wait, using the free app Driftcast.
+description: Chromecast doesn't officially play MKV files. Here's how to cast them from a Mac with no conversion wait, using Driftcast.
 permalink: /how-to-cast-mkv-to-chromecast-from-mac/
 ---
 
@@ -8,7 +8,7 @@ Chromecasts don't officially support the MKV container, so dropping an MKV into 
 
 ## The quick way
 
-1. Install [Driftcast](https://github.com/leechsoftware/driftcast/releases/latest), a free Mac app.
+1. Install [Driftcast](https://github.com/leechsoftware/driftcast/releases/latest), a Mac app.
 2. Make sure your Mac and Chromecast are on the same network.
 3. Drag the MKV onto the Driftcast window.
 4. Choose your Chromecast from the Output menu or the toolbar, and press play.
