@@ -120,7 +120,7 @@ description: Driftcast casts MKV, AVI and every other video from your Mac to App
         if (fileName) params.file_name = clip(fileName);
         params.file_extension = extension;
       } else {
-        // Buttons open the latest release, where the visitor chooses the .dmg or .zip.
+        // Fallback when the latest .dmg URL could not be resolved.
         params.file_name = 'Driftcast';
       }
       return params;
@@ -157,6 +157,7 @@ description: Driftcast casts MKV, AVI and every other video from your Mac to App
     document.addEventListener('auxclick', onClick, false);
   })();
 </script>
+<script src="/driftcast/js/latest-dmg.js"></script>
 <link rel="icon" type="image/png" href="/driftcast/images/icon-360.png">
 
 <script type="application/ld+json">
