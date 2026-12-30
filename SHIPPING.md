@@ -54,7 +54,9 @@ is due; nothing bumps it automatically. The app offers an update only when a rel
 a higher number than the version it is running, so a rebuilt 1.1.3 is never offered to a 1.1.3.
 
 Links for people always point at `releases/latest`, never at a particular version's page or
-file, so the website and README stay right when a new release comes out.
+file, so the website and README stay right when a new release comes out. The website keeps
+that href in the HTML; a small script looks up the latest release's `.dmg` and points the
+download buttons at that file. If the lookup fails, visitors still reach `releases/latest`.
 
 Per release:
 

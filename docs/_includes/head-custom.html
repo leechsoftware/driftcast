@@ -85,7 +85,7 @@
         if (fileName) params.file_name = clip(fileName);
         params.file_extension = extension;
       } else {
-        // Buttons open the latest release, where the visitor chooses the .dmg or .zip.
+        // Fallback when the latest .dmg URL could not be resolved.
         params.file_name = 'Driftcast';
       }
       return params;
@@ -122,6 +122,7 @@
     document.addEventListener('auxclick', onClick, false);
   })();
 </script>
+<script src="{{ '/js/latest-dmg.js' | relative_url }}"></script>
 <link rel="icon" type="image/png" href="{{ '/images/icon-360.png' | relative_url }}">
 {% if page.url == "/" %}
 <script type="application/ld+json">
