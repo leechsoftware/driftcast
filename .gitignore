@@ -2,6 +2,16 @@
 Vendor/ffmpeg/
 Vendor/ffmpeg-arm64/
 
+# A separate edition, kept on this Mac and never published here
+MAS/
+Vendor/ffmpeg-lgpl/
+Vendor/ffmpeg-lgpl-build/
+Scripts/bundle-ffmpeg-lgpl.sh
+Scripts/check-ffmpeg-lgpl.sh
+Scripts/mas-bundle.sh
+Driftcast/Model/FileAccess.swift
+Driftcast.xcodeproj/xcshareddata/xcschemes/Driftcast MAS.xcscheme
+
 # Xcode
 xcuserdata/
 DerivedData/

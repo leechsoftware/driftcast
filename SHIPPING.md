@@ -25,9 +25,7 @@ The app needs macOS 13 or later regardless of CPU.
 
 Licensing: the bundled FFmpeg includes x264 and x265, so it's GPL. The license texts are copied next
 to the binaries. `LICENSE` (GPL v3) and `NOTICE.md` are copied into the app as `Resources/Licenses/` by the same
-build phase and open from the About window. The app runs ffmpeg as a separate executable (it is not linked in). A GPL ffmpeg is not
-allowed on the Mac App Store; an App Store build needs an LGPL-only build such as
-`superuser404notfound/FFmpegBuild`.
+build phase and open from the About window. The app runs ffmpeg as a separate executable (it is not linked in).
 
 ## 2. Updates (GitHub releases)
 
