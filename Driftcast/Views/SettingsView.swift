@@ -215,6 +215,7 @@ private struct SubtitleSettings: View {
     @AppStorage(Prefs.hideSubtitleNotices) private var hideNotices = false
     @AppStorage(Prefs.subtitleScale) private var scale = 1.0
     @AppStorage(Prefs.castSubtitleStyle) private var castStyle = CastSubtitleStyle.outline.rawValue
+    @AppStorage(Prefs.subtitleEncoding) private var encoding = ""
 
     var body: some View {
         Form {
@@ -275,9 +276,21 @@ private struct SubtitleSettings: View {
                 .dimmedWhenDisabled()
             }
             .disabled(hideNotices)
+            Section {
+                // UTF-8 isn't in the list: such files are always recognized, whatever is picked.
+                Picker("Text encoding", selection: $encoding) {
+                    Text("Automatic").tag("")
+                    Divider()
+                    ForEach(SubtitleEncoding.legacy) { Text($0.title).tag($0.id) }
+                }
+                .dimmedWhenDisabled()
+            } footer: {
+                Text("For older subtitle files. UTF-8 files are always recognized.")
+            }
+            .disabled(hideNotices)
         }
         .formStyle(.grouped)
-        .frame(height: 425)   // 369 points of content, measured off screen (2026-12-04, with "Subtitle style on Chromecast"; 330 before it); the window sizes to this
+        .frame(height: 495)   // 440 points of content, measured off screen (2027-01-01, with "Text encoding"; 369 before it); the window sizes to this
     }
 }
 

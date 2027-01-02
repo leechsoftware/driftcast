@@ -3,6 +3,19 @@
 What is new and what was fixed in each version, newest first. Downloads and the notes for
 earlier versions are on the [releases page](https://github.com/leechsoftware/driftcast/releases).
 
+## 1.1.9 (1 January 2027)
+
+### New
+
+- **Text encoding** in Settings > Subtitles sets the encoding for older subtitle files, such as Windows-1250 or ISO-8859-2.
+- **Text Encoding** in the subtitle menus changes it for one subtitle that looks wrong.
+
+### Fixes
+
+- **Subtitles in older encodings** are recognized by their text, so č, ć, š, ž and đ show correctly in Serbian, Croatian and Bosnian.
+- **The crossed-out CC** no longer shows while a subtitle is on.
+- **Subtitle files with no language in their name** are recognized by their text, and can come on by themselves.
+
 ## 1.1.8 (12 December 2026)
 
 ### New

@@ -36,6 +36,9 @@ enum Prefs {
     static let subtitleScale = "subtitleScale"
     /// How a Chromecast draws subtitles: a `CastSubtitleStyle` raw value (2026-12-04).
     static let castSubtitleStyle = "castSubtitleStyle"
+    /// The text encoding of subtitles that aren't Unicode: a `SubtitleEncoding.id`, or empty for
+    /// Automatic (a user's request by email, 2027-01-01).
+    static let subtitleEncoding = "subtitleTextEncoding"
     static let openSubtitlesKey = "openSubtitlesAPIKey"
     /// "Resume videos where you left off": read by nothing since 2026-12-02, when the switch was
     /// taken out and resuming became always on; kept so the key is known.

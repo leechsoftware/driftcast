@@ -543,11 +543,14 @@ struct CaptionsFooter: View {
 
     /// Nothing in the Settings language, forced tracks included: the crossed-out mark (the menu offers Find Subtitles Online…).
     private var missing: Bool { !language.isEmpty && !SubtitleChoice.hasAny(player.subtitleChoices, in: language) }
+    /// Never with a subtitle on: crossed out beside "On", the mark read as if there were none
+    /// (the user's report, 2027-01-01).
+    private var crossedOut: Bool { player.subtitle == nil && (missing || player.subtitleChoices.isEmpty) }
 
     var body: some View {
         HStack(spacing: 8) {
             if !hideNotices {
-                if missing || player.subtitleChoices.isEmpty {
+                if crossedOut {
                     // No words for none: "CC" crossed out in red (the user's request, 2026-11-28);
                     // the words are its tooltip, and the menu lists what the video does have.
                     NoCCIcon(size: 26)
@@ -595,6 +598,7 @@ struct CaptionsFooter: View {
 
     private var notice: String {
         let languages = SubtitleChoice.languageSummary(player.subtitleChoices)
+        if missing, let on = player.subtitle { return "Closed Captions: \(Lang.name(on.language) ?? "On")" }
         if player.subtitleChoices.isEmpty { return "No closed captions" }
         if missing { return "No \(Lang.name(language) ?? language) captions" }   // the menu lists what there is
         return "Closed Captions: \(languages)"
@@ -623,6 +627,7 @@ struct SubtitleMenuItems: View {
         Button("Find Subtitles Online…") { player.showSubtitleSearch = true }
         Button("Add Subtitle File…") { player.chooseSubtitleFile() }
         RemoveSubtitleMenu()
+        SubtitleEncodingMenu(player: player, item: player.nowPlaying, choice: player.subtitle)
         // Grayed out where Settings grays it out, when it does nothing (2026-12-04).
         Toggle("Install Automatically", isOn: $autoInstall)
             .disabled(hideNotices || !OpenSubtitlesClient.hasKey)

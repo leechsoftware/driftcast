@@ -11,7 +11,8 @@ your Mac on an Apple TV, a Chromecast or an AirPlay 2 TV, and on the Mac itself.
 only what the device can't play, while the video is playing, so your files play on any of these
 devices without waiting and without quality loss where none is needed.
 
-This document describes version 1.1.8 (build 26): 1.1.8 was released on 12 December 2026 and
+This document describes version 1.1.9 (build 27), released on 1 January 2027; what changed in it is
+marked "since 1 January 2027". 1.1.8 was released on 12 December 2026 and
 published again the same evening, under the same number, with what is marked "since 1.1.8
 build 26"; what changed in it is marked "(new in 1.1.8)" or "since 1.1.8". 1.1.7 was released on 7 December 2026 and
 published again the next day, under the same number, with what is marked "since 1.1.7 build
@@ -479,6 +480,22 @@ version 1.1.1 is marked "(new in 1.1.1)", what changed in 1.1.2 "(new in 1.1.2)"
   that is nearly all UTF-8 (at least ten well-formed multi-byte sequences for each bad byte)
   is read as UTF-8 with the bad bytes replaced, instead of as Windows-1252, which turned "é"
   into "Ã©".
+  Since 1 January 2027 a file that isn't Unicode is recognized by its text: it is tried in each
+  language's usual code pages, and the reading with the most of that language's everyday words
+  and the fewest letters foreign to it wins. The language in the file's name and the one in
+  Settings only tip the balance; they used to decide alone, so a Croatian `Movie.srt` on an
+  English Mac had "æ" and "è" for "ć" and "č", and Serbian in Latin letters came out Cyrillic.
+  Chinese, Japanese, Korean and Thai, and files of only a few words, still go by the name and Settings.
+- **Text encoding by hand:** "Text encoding" in Settings > Subtitles sets the encoding for every
+  subtitle file that isn't Unicode, in place of Automatic. "Text Encoding" in the subtitle menus
+  sets it for one subtitle of one video, is remembered for it, and reads the subtitle on the
+  screen again at once. It works for text tracks inside a video too.
+- **The language of a file whose name doesn't say it** ("Movie.srt") is read from its text since
+  1 January 2027, so it is listed by its language, counts as captions in yours, and comes on by
+  itself when Settings ask for captions. A language in the name still wins. Croatian, Bosnian and
+  Serbian in Latin letters are too alike to tell apart: such a file counts as the one of them
+  chosen in Settings, and otherwise keeps its name. When it isn't clear, the file stays as it was.
+  The crossed-out captions mark no longer shows while a subtitle is on, whatever its language.
 - Any subtitle file can be added by hand (SRT, ASS, VTT, SUP, IDX/SUB); it is remembered for
   that video.
 - **Picture subtitles become text:** Blu-ray PGS and DVD VobSub subtitles inside an MKV, or as

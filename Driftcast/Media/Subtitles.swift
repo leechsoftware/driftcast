@@ -60,7 +60,8 @@ enum SubtitleChoice: Hashable, Identifiable, Sendable {
         case .external(let url, let track):
             // A language of an index is the one its section names, whatever the file is called.
             if let track { return track.language }
-            return Self.languageInName(url)
+            // The name's word first; else what the text was found to be when the file was listed.
+            return Self.languageInName(url) ?? SubtitleLanguage.known(url)
         }
     }
 
@@ -224,6 +225,8 @@ enum SubtitleChoice: Hashable, Identifiable, Sendable {
     /// languages, each of them, which the index file is read to find out. An index with one
     /// language, or one that can't be read, is the single choice it was until 1.1.7 build 24, with the same id.
     static func choices(forFile url: URL) -> [SubtitleChoice] {
+        // A text file whose name gives no language is read to find it.
+        if externalTextExtensions.contains(url.pathExtension.lowercased()), languageInName(url) == nil { SubtitleLanguage.learn(url) }
         guard url.pathExtension.lowercased() == "idx", let languages = VobSubIDX.languages(at: url),
               languages.count > 1 else { return [.external(url)] }
         return languages.enumerated().map { .external(url, track: IndexTrack(number: $0.offset, language: $0.element)) }
@@ -277,9 +280,12 @@ enum SubtitleChoice: Hashable, Identifiable, Sendable {
 /// are in whatever code page their language used, and nothing in the file says which.
 enum SubtitleText {
     /// Legacy encodings for a two-letter language, most likely first.
-    private static func codePages(_ language: String?) -> [CFStringEncoding] {
+    private static func codePages(_ language: String?, for data: Data? = nil) -> [CFStringEncoding] {
         func page(_ e: CFStringEncodings) -> CFStringEncoding { CFStringEncoding(e.rawValue) }
         switch language {
+        // Serbian is written in both alphabets, and the code pages for Cyrillic read any Latin text
+        // without complaint: in Cyrillic nearly every letter is a high byte, in Latin one in ten.
+        case "sr" where data.map(isMostlyASCIILetters) == true: return [page(.windowsLatin2), page(.isoLatin2)]
         case "ru", "uk", "be", "bg", "sr", "mk": return [page(.windowsCyrillic), page(.KOI8_R), page(.macCyrillic)]
         case "pl", "cs", "sk", "hu", "hr", "sl", "ro", "bs", "sq": return [page(.windowsLatin2), page(.isoLatin2)]
         case "el": return [page(.windowsGreek), page(.isoLatinGreek)]
@@ -296,18 +302,34 @@ enum SubtitleText {
         }
     }
 
+    private static func isMostlyASCIILetters(_ data: Data) -> Bool {
+        var plain = 0, high = 0
+        for byte in data {
+            if byte >= 0x80 { high += 1 } else if (0x41 ... 0x5A).contains(byte & 0xDF) { plain += 1 }
+        }
+        return plain > high
+    }
+
     private static func encoding(_ page: CFStringEncoding) -> String.Encoding {
         String.Encoding(rawValue: CFStringConvertEncodingToNSStringEncoding(page))
     }
 
-    /// The name iconv (and so ffmpeg's -sub_charenc) knows the language's usual code page by.
-    static func iconvName(forLanguage code: String?) -> String? {
-        guard let page = codePages(Lang.normalize(code)).first,
+    /// The name iconv (and so ffmpeg's -sub_charenc) knows a track's code page by: the one picked in
+    /// Settings, else the one its text (`sample`) reads best in, else its language's usual one.
+    static func iconvName(forLanguage code: String?, sample: Data = Data()) -> String? {
+        if let picked = SubtitleEncoding.named(Prefs.string(Prefs.subtitleEncoding)) { return picked.id }
+        let language = Lang.normalize(code)
+        let found = LegacyEncodingDetector.page(for: sample, named: language, preferred: Lang.normalize(Prefs.string(Prefs.subtitleLanguage)))
+        guard let page = found ?? codePages(language, for: sample).first,
               let name = CFStringConvertEncodingToIANACharSetName(page) else { return nil }
         return name as String
     }
 
-    static func decode(_ data: Data, language: String?) -> String? {
+    /// `encoding` is one picked by hand for this very subtitle (`SubtitleEncoding.id`), which is taken
+    /// at its word. The one picked in Settings is only for files that aren't Unicode, so that
+    /// picking Windows-1250 there doesn't spoil the UTF-8 ones.
+    static func decode(_ data: Data, language: String?, encoding picked: String? = nil) -> String? {
+        if let picked = SubtitleEncoding.named(picked) { return picked.text(data) }
         let bytes = [UInt8](data.prefix(4))
         // A byte-order mark says the encoding. When the text after it doesn't read cleanly as that
         // (one bad byte, a last byte cut off), it goes through the same detection as a file with no
@@ -355,9 +377,15 @@ enum SubtitleText {
         // every accented letter coming out as "Ã©" (2026-12-04).
         if isNearlyUTF8(data) { return String(decoding: data, as: UTF8.self) }
 
-        // The file's own language if its name gives one, else the one the person reads.
-        let hint = Lang.normalize(language) ?? Lang.normalize(Prefs.string(Prefs.subtitleLanguage))
-        let pages = codePages(hint).map(encoding)
+        if let picked = SubtitleEncoding.named(Prefs.string(Prefs.subtitleEncoding)) { return picked.text(data) }
+        let named = Lang.normalize(language), preferred = Lang.normalize(Prefs.string(Prefs.subtitleLanguage))
+        if let page = LegacyEncodingDetector.page(for: data, named: named, preferred: preferred),
+           let text = LegacyEncodingDetector.text(data, page) { return text }
+
+        // Too little to go by, or a language the detector doesn't weigh: the file's own language
+        // if its name gives one, else the one the person reads.
+        let hint = named ?? preferred
+        let pages = codePages(hint, for: data).map(encoding)
         var converted: NSString?
         var lossy = ObjCBool(false)
         var options: [StringEncodingDetectionOptionsKey: Any] = [
@@ -422,32 +450,44 @@ actor SubtitleLoader {
     static let shared = SubtitleLoader()
     private var cache: [String: [SubtitleCue]] = [:]
 
-    func cues(for choice: SubtitleChoice, media: URL) async throws -> [SubtitleCue] {
+    /// `encoding` is the text encoding picked by hand for this subtitle, nil for Automatic.
+    func cues(for choice: SubtitleChoice, media: URL, encoding: String? = nil) async throws -> [SubtitleCue] {
         // With the file's date in the key, a subtitle fixed or replaced while Driftcast is open is read
         // again the next time it is chosen, instead of its old cues being served until a relaunch.
         let source: URL
         if case .external(let url, _) = choice { source = url } else { source = media }
         let modified = (try? FileManager.default.attributesOfItem(atPath: source.path)[.modificationDate] as? Date)?
             .timeIntervalSince1970 ?? 0
-        let key = choice.id + "|" + media.path + "|\(modified)"
+        // And with what its text is read by, so a change of encoding or language reads it again.
+        let reading = [encoding ?? "", Prefs.string(Prefs.subtitleEncoding), Prefs.string(Prefs.subtitleLanguage)].joined(separator: "|")
+        let key = choice.id + "|" + media.path + "|\(modified)|" + reading
         if let c = cache[key] { return c }
         guard let exe = FFmpeg.ffmpeg else { throw FFmpegError.notFound }
         let cues: [SubtitleCue]
         switch choice {
         case .embedded(let s):
-            let args = ["-hide_banner", "-nostdin", "-loglevel", "error", "-i", media.path,
-                        "-map", "0:\(s.index)", "-vn", "-an", "-f", "webvtt", "-"]
-            var found = (try? await FFmpeg.run(exe, args)).map { WebVTT.parse(String(decoding: $0, as: UTF8.self)) } ?? []
-            if found.isEmpty, let charset = SubtitleText.iconvName(forLanguage: choice.language) {
-                // Old MKVs can carry subtitles in a legacy encoding, which ffmpeg won't guess.
-                let retry = ["-hide_banner", "-nostdin", "-loglevel", "error", "-sub_charenc", charset, "-i", media.path,
-                             "-map", "0:\(s.index)", "-vn", "-an", "-f", "webvtt", "-"]
-                found = WebVTT.parse(String(decoding: try await FFmpeg.run(exe, retry), as: UTF8.self))
+            let track = ["-i", media.path, "-map", "0:\(s.index)", "-vn", "-an"]
+            let quiet = ["-hide_banner", "-nostdin", "-loglevel", "error"]
+            func read(_ charset: [String]) async throws -> [SubtitleCue] {
+                WebVTT.parse(String(decoding: try await FFmpeg.run(exe, quiet + charset + track + ["-f", "webvtt", "-"]), as: UTF8.self))
             }
-            cues = found
+            if let picked = SubtitleEncoding.named(encoding), picked != .utf8, choice.hasTextEncoding {
+                cues = try await read(["-sub_charenc", picked.id])
+            } else {
+                var found = (try? await read([])) ?? []
+                if found.isEmpty, choice.hasTextEncoding {
+                    // Old MKVs can carry subtitles in a legacy encoding, which ffmpeg won't guess. The
+                    // track's bytes as they are tell which.
+                    let sample = (try? await FFmpeg.run(exe, quiet + track + ["-c", "copy", "-f", "data", "-"])) ?? Data()
+                    if let charset = SubtitleText.iconvName(forLanguage: choice.language, sample: sample) {
+                        found = try await read(["-sub_charenc", charset])
+                    }
+                }
+                cues = found
+            }
         case .external(let url, _):
             let data = try Data(contentsOf: url)
-            guard let text = SubtitleText.decode(data, language: choice.language) else {
+            guard let text = SubtitleText.decode(data, language: choice.language, encoding: encoding) else {
                 throw FFmpegError.failed("\(url.lastPathComponent) isn't a text file Driftcast can read.")
             }
             if url.pathExtension.lowercased() == "vtt" {

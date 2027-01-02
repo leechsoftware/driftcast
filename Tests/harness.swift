@@ -2306,6 +2306,7 @@ do {
 
 // The checks kept in files of their own, one per area (Tests/HarnessSupport).
 print("-- subtitles"); subtitleTests()
+print("-- subtitle encodings"); encodingTests()
 print("-- streaming"); streamingTests()
 print("-- library and names"); MainActor.assumeIsolated { libraryTests() }
 print("-- Chromecast"); castTests()

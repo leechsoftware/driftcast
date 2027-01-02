@@ -150,6 +150,8 @@ final class PlaybackController: ObservableObject {
     private var activity: NSObjectProtocol?
     private var settingsWork: Task<Void, Never>?
     private var plannedSettings: EncoderSettings?
+    /// Settings' text encoding for subtitles when the video was loaded.
+    private var plannedEncoding = ""
     /// The subtitle a video starts with when the details panel picked one before pressing Play,
     /// and the video it was picked for (2026-12-04): Off picked for a video whose file turned out
     /// to be missing, so its tracks were never chosen, went on to the next video played.
@@ -206,7 +208,12 @@ final class PlaybackController: ObservableObject {
         // Canceled first: a setting switched on and back off within the second left the reload
         // it had asked for to go ahead, for no change.
         settingsWork?.cancel()
-        guard let planned = plannedSettings, EncoderSettings.current() != planned else { return }
+        // Another text encoding counts when the subtitle that is on goes by the one in Settings.
+        let encoding = Prefs.string(Prefs.subtitleEncoding)
+        let rereads = encoding != plannedEncoding && nowPlaying.map { item in
+            subtitle.map { $0.hasTextEncoding && library.subtitleEncoding(of: $0, for: item.url) == nil } ?? false
+        } ?? false
+        guard let planned = plannedSettings, EncoderSettings.current() != planned || rereads else { return }
         settingsWork = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard !Task.isCancelled, let self, self.nowPlaying != nil else { return }
@@ -504,6 +511,7 @@ final class PlaybackController: ObservableObject {
             }
 
             plannedSettings = EncoderSettings.current()
+            plannedEncoding = Prefs.string(Prefs.subtitleEncoding)
             let settings = encoderSettings(for: item)
             let profile = deviceProfile(settings)
             // Picture subtitles become text through OCR when possible (cached after the first run),
@@ -558,7 +566,8 @@ final class PlaybackController: ObservableObject {
             if let text = plan.textSubtitle, cues == nil {
                 phase = .preparing("Loading subtitles…")
                 do {
-                    cues = try await SubtitleLoader.shared.cues(for: text, media: item.url)
+                    cues = try await SubtitleLoader.shared.cues(for: text, media: item.url,
+                                                                       encoding: library.subtitleEncoding(of: text, for: item.url))
                 } catch is CancellationError {
                 } catch {
                     // Logged, and shown as off: the menu otherwise went on saying a subtitle
@@ -1280,6 +1289,19 @@ final class PlaybackController: ObservableObject {
         guard choice != subtitle else { return }
         subtitle = choice
         reload()
+    }
+
+    /// Picks the text encoding of one of a video's subtitles, nil to go by Settings again. It is
+    /// remembered for that subtitle, and the one on the screen is read again at once.
+    func setSubtitleEncoding(_ encoding: String?, of choice: SubtitleChoice, for item: MediaItem) {
+        guard library.subtitleEncoding(of: choice, for: item.url) != encoding else { return }
+        library.setSubtitleEncoding(encoding, of: choice, for: item.url)
+        objectWillChange.send()   // the menus that watch only the player show the new checkmark
+        if nowPlaying?.url == item.url, subtitle == choice { reload() }
+    }
+
+    func subtitleEncoding(of choice: SubtitleChoice, for item: MediaItem) -> String? {
+        library.subtitleEncoding(of: choice, for: item.url)
     }
 
     /// Whether the subtitle that is on is a picture one that OCR turns into text: what "Read

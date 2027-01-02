@@ -77,6 +77,10 @@ struct DetailsView: View {
         !captionsProbing && !captionLanguage.isEmpty && !SubtitleChoice.hasAny(captionChoices, in: captionLanguage)
     }
 
+    /// The subtitle that is on, while the panel's video plays: with one on the captions mark isn't
+    /// crossed out, whatever its language (the user's report, 2027-01-01).
+    private var captionOn: SubtitleChoice? { player.nowPlaying?.url == item?.url ? player.subtitle : nil }
+
     var body: some View {
         VStack(spacing: 0) {
             if pinned == nil { panelHeader }
@@ -257,7 +261,7 @@ struct DetailsView: View {
             if captionsProbing {
                 ProgressView().controlSize(.mini).frame(width: 20, height: 20)
             } else {
-                CaptionsIcon(missing: captionsMissing, filled: !captionChoices.isEmpty)
+                CaptionsIcon(missing: captionsMissing && captionOn == nil, filled: !captionChoices.isEmpty)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Text(captionsText)
@@ -323,6 +327,7 @@ struct DetailsView: View {
         let summary = SubtitleChoice.languageSummary(captionChoices)
         if captionChoices.isEmpty { return "No closed captions" }
         // Just the fact; the section below lists what the video does have.
+        if captionsMissing, let captionOn { return "Closed Captions: \(Lang.name(captionOn.language) ?? "On")" }
         if captionsMissing { return "No \(Lang.name(captionLanguage) ?? captionLanguage) captions" }
         return "Closed Captions: \(summary)"
     }
@@ -961,7 +966,7 @@ struct SubtitleSection: View {
                         .textSelection(.enabled)
                     if let missingLanguage {
                         HStack(spacing: 6) {
-                            NoCaptionsIcon(size: 14)
+                            if !(isPlaying && player.subtitle != nil) { NoCaptionsIcon(size: 14) }
                             Text("None in \(Lang.name(missingLanguage) ?? missingLanguage).")
                                 .font(.callout)
                                 .foregroundStyle(.secondary)
@@ -1073,6 +1078,7 @@ struct SubtitleSection: View {
             Button("Find Subtitles Online…") { findOnline() }
             Button("Add Subtitle File…") { player.chooseSubtitleFile(for: current) }
             RemoveSubtitleMenu(item: current)
+            SubtitleEncodingMenu(player: player, item: current, choice: shown)
             Divider()
             // Grayed out where it does nothing, as in the other subtitle menus (2026-12-04).
             Toggle("Install Automatically", isOn: $autoInstall)

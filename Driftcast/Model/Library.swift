@@ -284,6 +284,9 @@ final class Library: ObservableObject {
     /// video played with English captions picked came back with them Off, by the rule).
     private(set) var subtitlePicks: [String: String] = [:]
     nonisolated static let subtitleOff = "off"
+    /// The text encoding picked by hand for a video's subtitles, by file path and then by
+    /// `SubtitleChoice.id`: a `SubtitleEncoding.id`. None for the rest, which go by Settings.
+    @Published private(set) var subtitleEncodings: [String: [String: String]] = [:]
     /// Videos converted whatever the device could play, by file path: chosen with Convert This
     /// Video (the user's go-ahead, 2026-12-02; it replaced Settings' "Always convert video",
     /// which converted everything).
@@ -334,17 +337,21 @@ final class Library: ObservableObject {
         var selection: UUID?
         /// Since 1.1.6 build 20; absent from older files.
         var subtitlePicks: [String: String]?
+        /// Since the text encoding could be picked (2027-01-01); absent from older files.
+        var subtitleEncodings: [String: [String: String]]?
         var convertedByHand: [String]?
         var convertedAfterFailure: [String]?
 
         init(playlists: [Playlist], progress: [String: WatchProgress], watched: [String], selection: UUID?,
-             subtitlePicks: [String: String], convertedByHand: [String], convertedAfterFailure: [String]) {
+             subtitlePicks: [String: String], subtitleEncodings: [String: [String: String]],
+             convertedByHand: [String], convertedAfterFailure: [String]) {
             format = Library.format
             self.playlists = playlists
             self.progress = progress
             self.watched = watched
             self.selection = selection
             self.subtitlePicks = subtitlePicks
+            self.subtitleEncodings = subtitleEncodings
             self.convertedByHand = convertedByHand
             self.convertedAfterFailure = convertedAfterFailure
         }
@@ -360,6 +367,7 @@ final class Library: ObservableObject {
             watched = LenientSkips.list(String.self, c, .watched, decoder)
             selection = try? c.decodeIfPresent(UUID.self, forKey: .selection)
             subtitlePicks = LenientSkips.map(String.self, c, .subtitlePicks, decoder)
+            subtitleEncodings = LenientSkips.map([String: String].self, c, .subtitleEncodings, decoder)
             convertedByHand = LenientSkips.list(String.self, c, .convertedByHand, decoder)
             convertedAfterFailure = LenientSkips.list(String.self, c, .convertedAfterFailure, decoder)
         }
@@ -431,6 +439,7 @@ final class Library: ObservableObject {
         progress = stored.progress
         watched = Set(stored.watched ?? [])
         subtitlePicks = stored.subtitlePicks ?? [:]
+        subtitleEncodings = stored.subtitleEncodings ?? [:]
         convertedByHand = Set(stored.convertedByHand ?? [])
         convertedAfterFailure = Set(stored.convertedAfterFailure ?? [])
         // Without this the selection's change scheduled a save of the list just read, half a
@@ -474,7 +483,7 @@ final class Library: ObservableObject {
     }
 
     /// Forgets the settings kept by path for files that are in no playlist: their subtitle pick,
-    /// Convert This Video and the screens they failed on (2026-12-04). Kept while Driftcast
+    /// its text encoding, Convert This Video and the screens they failed on (2026-12-04). Kept while Driftcast
     /// runs, so that Undo can bring a removed row back with them, they went on growing for
     /// good. Done at launch, from the playlists alone: a file isn't looked for on disk, since a
     /// network disk that isn't connected is only away. A video's place, watched mark and the
@@ -483,6 +492,7 @@ final class Library: ObservableObject {
     private func prune() {
         let listed = Set(playlists.lazy.flatMap(\.items).map(\.url.path))
         subtitlePicks = subtitlePicks.filter { listed.contains($0.key) }
+        subtitleEncodings = subtitleEncodings.filter { listed.contains($0.key) }
         convertedByHand = convertedByHand.filter(listed.contains)
         convertedAfterFailure = convertedAfterFailure.filter { key in
             key.firstIndex(of: "\n").map { listed.contains(String(key[..<$0])) } ?? false
@@ -502,7 +512,7 @@ final class Library: ObservableObject {
         }
         saveWork?.cancel()
         let stored = Stored(playlists: playlists, progress: progress, watched: Array(watched), selection: selection,
-                            subtitlePicks: subtitlePicks, convertedByHand: Array(convertedByHand),
+                            subtitlePicks: subtitlePicks, subtitleEncodings: subtitleEncodings, convertedByHand: Array(convertedByHand),
                             convertedAfterFailure: Array(convertedAfterFailure))
         let file = file
         let work = DispatchWorkItem { file.write { try JSONEncoder().encode(stored) } }
@@ -518,7 +528,7 @@ final class Library: ObservableObject {
         saveWork?.cancel()
         saveWork = nil
         let stored = Stored(playlists: playlists, progress: progress, watched: Array(watched), selection: selection,
-                            subtitlePicks: subtitlePicks, convertedByHand: Array(convertedByHand),
+                            subtitlePicks: subtitlePicks, subtitleEncodings: subtitleEncodings, convertedByHand: Array(convertedByHand),
                             convertedAfterFailure: Array(convertedAfterFailure))
         let file = file
         file.queue.sync { file.write { try JSONEncoder().encode(stored) } }
@@ -902,6 +912,9 @@ final class Library: ObservableObject {
         if let pick = subtitlePicks.removeValue(forKey: old.path), subtitlePicks[newURL.path] == nil {
             subtitlePicks[newURL.path] = pick
         }
+        if let encodings = subtitleEncodings.removeValue(forKey: old.path), subtitleEncodings[newURL.path] == nil {
+            subtitleEncodings[newURL.path] = encodings
+        }
         if convertedByHand.remove(old.path) != nil { convertedByHand.insert(newURL.path) }
         let oldPrefix = old.path + "\n"
         convertedAfterFailure = Set(convertedAfterFailure.map {
@@ -941,6 +954,7 @@ final class Library: ObservableObject {
             watched.remove(path)
             // A file put at the same path later doesn't take on this one's settings.
             subtitlePicks.removeValue(forKey: path)
+            subtitleEncodings.removeValue(forKey: path)
             convertedByHand.remove(path)
         }
         convertedAfterFailure = convertedAfterFailure.filter { key in !gone.contains { key.hasPrefix($0 + "\n") } }
@@ -1229,6 +1243,17 @@ final class Library: ObservableObject {
     /// that isn't playing, which comes on when it next starts (2026-12-03).
     func forgetSubtitlePick(for url: URL) {
         guard subtitlePicks.removeValue(forKey: url.path) != nil else { return }
+        save()
+    }
+
+    /// The text encoding picked by hand for one subtitle of a video, nil for none.
+    func subtitleEncoding(of subtitle: SubtitleChoice, for url: URL) -> String? { subtitleEncodings[url.path]?[subtitle.id] }
+
+    func setSubtitleEncoding(_ encoding: String?, of subtitle: SubtitleChoice, for url: URL) {
+        guard subtitleEncoding(of: subtitle, for: url) != encoding else { return }
+        var encodings = subtitleEncodings[url.path] ?? [:]
+        encodings[subtitle.id] = encoding
+        subtitleEncodings[url.path] = encodings.isEmpty ? nil : encodings
         save()
     }
 

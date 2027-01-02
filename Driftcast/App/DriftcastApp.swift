@@ -413,6 +413,7 @@ struct SubtitleCommands: Commands {
                     }
                 }
             }
+            SubtitleEncodingMenu(player: player, item: player.nowPlaying, choice: player.subtitle)
             Button("Read Subtitles Again") { player.readSubtitlesAgain() }
                 .disabled(!player.canReadSubtitlesAgain)
             // Subtitles found online that should be in sync are added by themselves (the user's
